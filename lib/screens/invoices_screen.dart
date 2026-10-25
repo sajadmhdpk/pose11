@@ -38,17 +38,23 @@ class InvoicesScreen extends StatelessWidget {
             )
             .toList();
 
-        final todayCash = todayInvoices
-            .where((inv) => inv.paymentMethod.toLowerCase() == 'cash')
-            .fold(0.0, (sum, inv) => sum + inv.grandTotal);
+        final todayCash = todayInvoices.fold(0.0, (sum, inv) {
+          if (inv.cashAmount > 0) return sum + inv.cashAmount;
+          if (inv.paymentMethod.toLowerCase() == 'cash') return sum + inv.grandTotal;
+          return sum;
+        });
 
-        final todayUpi = todayInvoices
-            .where((inv) => inv.paymentMethod.toLowerCase() == 'upi')
-            .fold(0.0, (sum, inv) => sum + inv.grandTotal);
+        final todayUpi = todayInvoices.fold(0.0, (sum, inv) {
+          if (inv.upiAmount > 0) return sum + inv.upiAmount;
+          if (inv.paymentMethod.toLowerCase() == 'upi') return sum + inv.grandTotal;
+          return sum;
+        });
 
-        final todayCard = todayInvoices
-            .where((inv) => inv.paymentMethod.toLowerCase() == 'card')
-            .fold(0.0, (sum, inv) => sum + inv.grandTotal);
+        final todayCard = todayInvoices.fold(0.0, (sum, inv) {
+          if (inv.cardAmount > 0) return sum + inv.cardAmount;
+          if (inv.paymentMethod.toLowerCase() == 'card') return sum + inv.grandTotal;
+          return sum;
+        });
 
         return Scaffold(
           primary: false,
@@ -380,6 +386,10 @@ class InvoicesScreen extends StatelessWidget {
         payColor = Colors.blue.shade700;
         payIcon = Icons.credit_card;
         break;
+      case 'split':
+        payColor = Colors.orange.shade800;
+        payIcon = Icons.call_split_rounded;
+        break;
       case 'cash':
       default:
         payColor = const Color(0xFF059669);
@@ -537,7 +547,7 @@ class InvoicesScreen extends StatelessWidget {
                   Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 8,
-                      vertical: 3,
+                      vertical: 3.5,
                     ),
                     decoration: BoxDecoration(
                       color: Colors.teal.shade50,

@@ -31,6 +31,7 @@ class _AddEditProductDialogState extends State<AddEditProductDialog> {
     'Juice',
     'Shakes',
     'Mojitos',
+    'Falooda',
     'Snacks',
     'Ice Cream',
     'Beverages',

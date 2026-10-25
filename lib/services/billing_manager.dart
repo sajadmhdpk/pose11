@@ -15,6 +15,7 @@ class BillingManager extends ChangeNotifier {
 
   static const String _productsKey = 'pos_products_v1';
   static const String _invoicesKey = 'pos_invoices_v1';
+  static const String _deletedInvoicesKey = 'pos_deleted_invoices_v1';
   static const String _invoiceCounterKey = 'pos_invoice_counter_v1';
   static const String _draftsKey = 'pos_drafts_v1';
   static const String _cartKey = 'pos_cart_v1';
@@ -27,15 +28,19 @@ class BillingManager extends ChangeNotifier {
   final List<Product> _products = [];
   final List<CartItem> _cart = [];
   final List<Invoice> _invoices = [];
+  final List<Invoice> _deletedInvoices = [];
   final List<DraftBill> _drafts = [];
+  DraftBill? _editingDeliveryOrder;
   double _discount = 0.0;
   int _invoiceCounter = 1001;
   bool _isLoaded = false;
 
   bool get isLoaded => _isLoaded;
+  DraftBill? get editingDeliveryOrder => _editingDeliveryOrder;
   List<Product> get products => List.unmodifiable(_products);
   List<CartItem> get cart => List.unmodifiable(_cart);
   List<Invoice> get invoices => List.unmodifiable(_invoices.reversed.toList());
+  List<Invoice> get deletedInvoices => List.unmodifiable(_deletedInvoices);
   List<DraftBill> get drafts => List.unmodifiable(_drafts);
   double get discount => _discount;
 
@@ -80,7 +85,9 @@ class BillingManager extends ChangeNotifier {
           _products.add(Product.fromMap(pMap));
         }
         if (anyImageHealed) {
-          final finalProdJson = jsonEncode(_products.map((p) => p.toMap()).toList());
+          final finalProdJson = jsonEncode(
+            _products.map((p) => p.toMap()).toList(),
+          );
           await prefs.setString(_productsKey, finalProdJson);
           await _writeInternalFile('pos_products.json', finalProdJson);
         }
@@ -95,11 +102,35 @@ class BillingManager extends ChangeNotifier {
         final List<dynamic> decoded = jsonDecode(invoicesJson);
         _invoices.clear();
         _invoices.addAll(
-          decoded.map((m) => Invoice.fromMap(Map<String, dynamic>.from(m as Map))),
+          decoded.map(
+            (m) => Invoice.fromMap(Map<String, dynamic>.from(m as Map)),
+          ),
         );
-        final finalInvJson = jsonEncode(_invoices.map((inv) => inv.toMap()).toList());
+        final finalInvJson = jsonEncode(
+          _invoices.map((inv) => inv.toMap()).toList(),
+        );
         await prefs.setString(_invoicesKey, finalInvJson);
         await _writeInternalFile('pos_invoices.json', finalInvJson);
+      }
+
+      // Load deleted invoices: check SharedPreferences first, fallback to internal disk file
+      String? deletedJson = prefs.getString(_deletedInvoicesKey);
+      if (deletedJson == null || deletedJson.isEmpty) {
+        deletedJson = await _readInternalFile('pos_deleted_invoices.json');
+      }
+      if (deletedJson != null && deletedJson.isNotEmpty) {
+        final List<dynamic> decoded = jsonDecode(deletedJson);
+        _deletedInvoices.clear();
+        _deletedInvoices.addAll(
+          decoded.map(
+            (m) => Invoice.fromMap(Map<String, dynamic>.from(m as Map)),
+          ),
+        );
+        final finalDelJson = jsonEncode(
+          _deletedInvoices.map((inv) => inv.toMap()).toList(),
+        );
+        await prefs.setString(_deletedInvoicesKey, finalDelJson);
+        await _writeInternalFile('pos_deleted_invoices.json', finalDelJson);
       }
 
       // Load drafts: check SharedPreferences first, fallback to internal disk file
@@ -111,9 +142,13 @@ class BillingManager extends ChangeNotifier {
         final List<dynamic> decoded = jsonDecode(draftsJson);
         _drafts.clear();
         _drafts.addAll(
-          decoded.map((m) => DraftBill.fromMap(Map<String, dynamic>.from(m as Map))),
+          decoded.map(
+            (m) => DraftBill.fromMap(Map<String, dynamic>.from(m as Map)),
+          ),
         );
-        final finalDraftJson = jsonEncode(_drafts.map((d) => d.toMap()).toList());
+        final finalDraftJson = jsonEncode(
+          _drafts.map((d) => d.toMap()).toList(),
+        );
         await prefs.setString(_draftsKey, finalDraftJson);
         await _writeInternalFile('pos_drafts.json', finalDraftJson);
       }
@@ -145,7 +180,9 @@ class BillingManager extends ChangeNotifier {
       // Sync cart item product data with current loaded products
       if (_cart.isNotEmpty && _products.isNotEmpty) {
         for (int i = 0; i < _cart.length; i++) {
-          final pIndex = _products.indexWhere((p) => p.id == _cart[i].product.id);
+          final pIndex = _products.indexWhere(
+            (p) => p.id == _cart[i].product.id,
+          );
           if (pIndex != -1) {
             _cart[i] = _cart[i].copyWith(product: _products[pIndex]);
           }
@@ -166,8 +203,13 @@ class BillingManager extends ChangeNotifier {
         if (existingBackup != null) {
           final backupProducts = existingBackup['products'] as List?;
           if (backupProducts != null && backupProducts.isNotEmpty) {
-            debugPrint('Found previous phone backup! Auto-restoring ${backupProducts.length} products...');
-            await restoreBackupData(jsonEncode(existingBackup), triggerAutoSave: false);
+            debugPrint(
+              'Found previous phone backup! Auto-restoring ${backupProducts.length} products...',
+            );
+            await restoreBackupData(
+              jsonEncode(existingBackup),
+              triggerAutoSave: false,
+            );
           }
         }
       }
@@ -201,7 +243,10 @@ class BillingManager extends ChangeNotifier {
           }
           // Persist image to permanent Platano_POS/images folder if not already there
           if (!p.imagePath!.contains('Platano_POS')) {
-            final perm = await BackupService.persistImageFile(p.imagePath!, p.id);
+            final perm = await BackupService.persistImageFile(
+              p.imagePath!,
+              p.id,
+            );
             if (perm != null && perm != p.imagePath) {
               m['imagePath'] = perm;
               _products[i] = p.copyWith(imagePath: perm);
@@ -214,7 +259,10 @@ class BillingManager extends ChangeNotifier {
 
       if (pathsUpdated) {
         final prefs = await SharedPreferences.getInstance();
-        await prefs.setString(_productsKey, jsonEncode(_products.map((p) => p.toMap()).toList()));
+        await prefs.setString(
+          _productsKey,
+          jsonEncode(_products.map((p) => p.toMap()).toList()),
+        );
       }
 
       final Map<String, dynamic> backup = {
@@ -224,6 +272,7 @@ class BillingManager extends ChangeNotifier {
         'invoiceCounter': _invoiceCounter,
         'products': productMaps,
         'invoices': _invoices.map((inv) => inv.toMap()).toList(),
+        'deletedInvoices': _deletedInvoices.map((inv) => inv.toMap()).toList(),
         'drafts': _drafts.map((d) => d.toMap()).toList(),
       };
       await BackupService.autoSaveBackup(backup);
@@ -234,7 +283,10 @@ class BillingManager extends ChangeNotifier {
 
   // --- Internal Direct Disk File Helpers (Crash/Kill Proof with flush: true) ---
 
-  static Future<File?> _writeInternalFile(String fileName, String content) async {
+  static Future<File?> _writeInternalFile(
+    String fileName,
+    String content,
+  ) async {
     try {
       final appDocs = await getApplicationDocumentsDirectory();
       final file = File('${appDocs.path}/$fileName');
@@ -304,6 +356,21 @@ class BillingManager extends ChangeNotifier {
     }
   }
 
+  Future<void> _saveDeletedInvoices() async {
+    try {
+      final jsonStr = jsonEncode(
+        _deletedInvoices.map((inv) => inv.toMap()).toList(),
+      );
+      await _writeInternalFile('pos_deleted_invoices.json', jsonStr);
+
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_deletedInvoicesKey, jsonStr);
+      _triggerAutoBackup();
+    } catch (e) {
+      debugPrint('Error saving deleted invoices: $e');
+    }
+  }
+
   Future<void> _saveDrafts() async {
     try {
       final jsonStr = jsonEncode(_drafts.map((d) => d.toMap()).toList());
@@ -325,7 +392,10 @@ class BillingManager extends ChangeNotifier {
       } else {
         final jsonStr = jsonEncode(_cart.map((c) => c.toMap()).toList());
         await _writeInternalFile('pos_cart.json', jsonStr);
-        await _writeInternalFile('pos_cart_discount.json', _discount.toString());
+        await _writeInternalFile(
+          'pos_cart_discount.json',
+          _discount.toString(),
+        );
       }
 
       final prefs = await SharedPreferences.getInstance();
@@ -363,13 +433,17 @@ class BillingManager extends ChangeNotifier {
       'invoiceCounter': _invoiceCounter,
       'products': productMaps,
       'invoices': _invoices.map((inv) => inv.toMap()).toList(),
+      'deletedInvoices': _deletedInvoices.map((inv) => inv.toMap()).toList(),
       'drafts': _drafts.map((d) => d.toMap()).toList(),
     };
     return const JsonEncoder.withIndent('  ').convert(backup);
   }
 
   /// Restores all data from JSON string into memory, SharedPreferences, and triggers backup
-  Future<Map<String, int>> restoreBackupData(String jsonString, {bool triggerAutoSave = true}) async {
+  Future<Map<String, int>> restoreBackupData(
+    String jsonString, {
+    bool triggerAutoSave = true,
+  }) async {
     final Map<String, dynamic> data = jsonDecode(jsonString);
     int pCount = 0;
     int invCount = 0;
@@ -381,7 +455,9 @@ class BillingManager extends ChangeNotifier {
         _products.clear();
         for (final it in pList) {
           final pMap = Map<String, dynamic>.from(it as Map);
-          final productId = pMap['id']?.toString() ?? DateTime.now().microsecondsSinceEpoch.toString();
+          final productId =
+              pMap['id']?.toString() ??
+              DateTime.now().microsecondsSinceEpoch.toString();
           final originalImagePath = pMap['imagePath']?.toString();
           final base64Image = pMap['imageBase64']?.toString();
 
@@ -397,7 +473,10 @@ class BillingManager extends ChangeNotifier {
           pCount++;
         }
         final prefs = await SharedPreferences.getInstance();
-        await prefs.setString(_productsKey, jsonEncode(_products.map((p) => p.toMap()).toList()));
+        await prefs.setString(
+          _productsKey,
+          jsonEncode(_products.map((p) => p.toMap()).toList()),
+        );
       }
     }
 
@@ -412,8 +491,26 @@ class BillingManager extends ChangeNotifier {
         _invoiceCounter = data['invoiceCounter'] as int;
       }
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_invoicesKey, jsonEncode(_invoices.map((inv) => inv.toMap()).toList()));
+      await prefs.setString(
+        _invoicesKey,
+        jsonEncode(_invoices.map((inv) => inv.toMap()).toList()),
+      );
       await prefs.setInt(_invoiceCounterKey, _invoiceCounter);
+    }
+
+    if (data['deletedInvoices'] is List) {
+      final List<dynamic> delList = data['deletedInvoices'];
+      _deletedInvoices.clear();
+      for (final it in delList) {
+        _deletedInvoices.add(
+          Invoice.fromMap(Map<String, dynamic>.from(it as Map)),
+        );
+      }
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _deletedInvoicesKey,
+        jsonEncode(_deletedInvoices.map((inv) => inv.toMap()).toList()),
+      );
     }
 
     if (data['drafts'] is List) {
@@ -424,7 +521,10 @@ class BillingManager extends ChangeNotifier {
         dCount++;
       }
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_draftsKey, jsonEncode(_drafts.map((d) => d.toMap()).toList()));
+      await prefs.setString(
+        _draftsKey,
+        jsonEncode(_drafts.map((d) => d.toMap()).toList()),
+      );
     }
 
     if (triggerAutoSave) {
@@ -432,11 +532,7 @@ class BillingManager extends ChangeNotifier {
     }
 
     notifyListeners();
-    return {
-      'products': pCount,
-      'invoices': invCount,
-      'drafts': dCount,
-    };
+    return {'products': pCount, 'invoices': invCount, 'drafts': dCount};
   }
 
   // --- Draft Bills Management ---
@@ -444,25 +540,40 @@ class BillingManager extends ChangeNotifier {
   DraftBill saveCurrentCartAsDraft({
     String customerName = 'Walk-in Customer',
     String customerPhone = '',
+    String customerAddress = '',
     String note = '',
+    String type = 'draft',
+    String orderType = '',
+    bool clearCartAfter = true,
   }) {
     if (_cart.isEmpty) {
       throw Exception('Cart is empty');
     }
+    final prefix = (type == 'order' || orderType.toLowerCase() == 'delivery')
+        ? 'ORD'
+        : 'DFT';
     final draft = DraftBill(
-      id: 'DFT-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}',
+      id: '$prefix-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}',
       dateTime: DateTime.now(),
-      customerName: customerName.trim().isEmpty ? 'Walk-in Customer' : customerName.trim(),
+      customerName: customerName.trim().isEmpty
+          ? 'Walk-in Customer'
+          : customerName.trim(),
       customerPhone: customerPhone.trim(),
+      customerAddress: customerAddress.trim(),
       items: List.from(_cart),
       subtotal: subtotal,
       discount: _discount,
       grandTotal: grandTotal,
       note: note.trim(),
+      type: type,
+      orderType: orderType,
     );
     _drafts.insert(0, draft);
     _saveDrafts();
-    clearCart();
+    if (clearCartAfter) {
+      clearCart();
+    }
+    notifyListeners();
     return draft;
   }
 
@@ -476,10 +587,74 @@ class BillingManager extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> addExternalDraft(DraftBill draft) async {
+    _drafts.insert(0, draft);
+    await _saveDrafts();
+    notifyListeners();
+  }
+
   void deleteDraft(String id) {
     _drafts.removeWhere((d) => d.id == id);
     _saveDrafts();
     notifyListeners();
+  }
+
+  /// Update delivery status of a draft order: 'pending', 'out_for_delivery', 'delivered'
+  void updateDraftDeliveryStatus(String id, String status) {
+    final idx = _drafts.indexWhere((d) => d.id == id);
+    if (idx == -1) return;
+    _drafts[idx] = _drafts[idx].copyWith(deliveryStatus: status);
+    _saveDrafts();
+    notifyListeners();
+  }
+
+  /// Update an existing draft order directly (e.g. adding/modifying items without re-billing)
+  void updateDraftOrder(DraftBill updatedDraft) {
+    final idx = _drafts.indexWhere((d) => d.id == updatedDraft.id);
+    if (idx != -1) {
+      _drafts[idx] = updatedDraft;
+      _saveDrafts();
+      notifyListeners();
+    }
+  }
+
+  /// Start editing a delivery order in BillingScreen
+  void startEditingDeliveryOrder(DraftBill order) {
+    _editingDeliveryOrder = order;
+    _cart.clear();
+    for (final it in order.items) {
+      _cart.add(it.copyWith());
+    }
+    _discount = order.discount;
+    _saveCart();
+    notifyListeners();
+  }
+
+  /// Cancel editing without changes
+  void cancelEditingDeliveryOrder() {
+    _editingDeliveryOrder = null;
+    _cart.clear();
+    _discount = 0.0;
+    _saveCart();
+    notifyListeners();
+  }
+
+  /// Save changes to the delivery order directly (No bill generation / invoice history created)
+  DraftBill? saveEditingDeliveryOrder() {
+    if (_editingDeliveryOrder == null) return null;
+    final updated = _editingDeliveryOrder!.copyWith(
+      items: List.from(_cart),
+      subtotal: subtotal,
+      discount: _discount,
+      grandTotal: grandTotal,
+    );
+    updateDraftOrder(updated);
+    _editingDeliveryOrder = null;
+    _cart.clear();
+    _discount = 0.0;
+    _saveCart();
+    notifyListeners();
+    return updated;
   }
 
   /// Clear all products and reset cart
@@ -608,7 +783,12 @@ class BillingManager extends ChangeNotifier {
   Invoice checkout({
     String customerName = 'Cash Customer',
     String customerPhone = '',
+    String customerAddress = '',
     String paymentMethod = 'Cash',
+    double cashAmount = 0.0,
+    double upiAmount = 0.0,
+    double cardAmount = 0.0,
+    String orderType = '',
   }) {
     if (_cart.isEmpty) {
       throw Exception('Cart is empty');
@@ -617,13 +797,20 @@ class BillingManager extends ChangeNotifier {
     final invoice = Invoice(
       id: 'INV-${_invoiceCounter++}',
       dateTime: DateTime.now(),
-      customerName: customerName.trim().isEmpty ? 'Cash Customer' : customerName.trim(),
+      customerName: customerName.trim().isEmpty
+          ? 'Cash Customer'
+          : customerName.trim(),
       customerPhone: customerPhone.trim(),
+      customerAddress: customerAddress.trim(),
       items: List.from(_cart),
       subtotal: subtotal,
       discount: _discount,
       grandTotal: grandTotal,
       paymentMethod: paymentMethod,
+      cashAmount: cashAmount,
+      upiAmount: upiAmount,
+      cardAmount: cardAmount,
+      orderType: orderType,
     );
 
     // Update stock if needed
@@ -631,7 +818,10 @@ class BillingManager extends ChangeNotifier {
       final pIndex = _products.indexWhere((p) => p.id == item.product.id);
       if (pIndex != -1) {
         final current = _products[pIndex];
-        final newStock = (current.stock - item.quantity.toInt()).clamp(0, 999999);
+        final newStock = (current.stock - item.quantity.toInt()).clamp(
+          0,
+          999999,
+        );
         _products[pIndex] = current.copyWith(stock: newStock);
       }
     }
@@ -643,13 +833,171 @@ class BillingManager extends ChangeNotifier {
     return invoice;
   }
 
+  /// Converts a delivered DraftBill into an Invoice and saves to history.
+  /// Called only when the delivery status is set to 'Delivered'.
+  /// Does NOT touch the cart — works directly from the draft data.
+  Invoice checkoutFromDraft(
+    DraftBill draft, {
+    String paymentMethod = 'Cash',
+    double? cashAmount,
+    double? upiAmount,
+    double? cardAmount,
+  }) {
+    final total = draft.grandTotal;
+    final finalCash = cashAmount ?? (paymentMethod == 'Cash' ? total : 0.0);
+    final finalUpi = upiAmount ??
+        (paymentMethod.contains('UPI') || paymentMethod.contains('GPay')
+            ? total
+            : 0.0);
+    final finalCard = cardAmount ?? (paymentMethod == 'Card' ? total : 0.0);
+
+    final invoice = Invoice(
+      id: 'INV-${_invoiceCounter++}',
+      dateTime: DateTime.now(),
+      customerName: draft.customerName.trim().isEmpty
+          ? 'Cash Customer'
+          : draft.customerName.trim(),
+      customerPhone: draft.customerPhone.trim(),
+      customerAddress: draft.customerAddress.trim(),
+      items: List.from(draft.items),
+      subtotal: draft.subtotal,
+      discount: draft.discount,
+      grandTotal: draft.grandTotal,
+      paymentMethod: paymentMethod,
+      cashAmount: finalCash,
+      upiAmount: finalUpi,
+      cardAmount: finalCard,
+      orderType: draft.orderType.isEmpty ? 'Delivery' : draft.orderType,
+    );
+
+    // Update stock for delivered items
+    for (final item in draft.items) {
+      final pIndex = _products.indexWhere((p) => p.id == item.product.id);
+      if (pIndex != -1) {
+        final current = _products[pIndex];
+        final newStock = (current.stock - item.quantity.toInt()).clamp(0, 999999);
+        _products[pIndex] = current.copyWith(stock: newStock);
+      }
+    }
+
+    _invoices.add(invoice);
+    _saveInvoices();
+    _saveProducts();
+    notifyListeners();
+    return invoice;
+  }
+
+  /// Delete an invoice by ID.
+  /// Moves the bill into Deleted History, deducts bill amount from total sales,
+  /// decreases bill count, restores product inventory stock, and persists changes.
+  Future<void> deleteInvoice(String id, {bool restoreStock = true}) async {
+    final index = _invoices.indexWhere((inv) => inv.id == id);
+    if (index == -1) return;
+
+    final invoice = _invoices[index];
+
+    // Restore stock to inventory
+    if (restoreStock) {
+      for (final item in invoice.items) {
+        final pIndex = _products.indexWhere((p) => p.id == item.product.id);
+        if (pIndex != -1) {
+          final current = _products[pIndex];
+          final newStock = (current.stock + item.quantity.toInt()).clamp(
+            0,
+            999999,
+          );
+          _products[pIndex] = current.copyWith(stock: newStock);
+        }
+      }
+      await _saveProducts();
+    }
+
+    // Remove from active invoices and add to deleted invoices
+    _invoices.removeAt(index);
+    _deletedInvoices.removeWhere((inv) => inv.id == invoice.id);
+    _deletedInvoices.insert(0, invoice);
+
+    // Keep invoice counter consistent
+    if (_invoices.isEmpty) {
+      _invoiceCounter = 1001;
+    } else {
+      int maxNum = 1000;
+      for (final inv in _invoices) {
+        if (inv.id.startsWith('INV-')) {
+          final numPart = int.tryParse(inv.id.replaceFirst('INV-', ''));
+          if (numPart != null && numPart > maxNum) {
+            maxNum = numPart;
+          }
+        }
+      }
+      _invoiceCounter = maxNum + 1;
+    }
+
+    notifyListeners();
+    await _saveInvoices();
+    await _saveDeletedInvoices();
+  }
+
+  /// Restores a previously deleted invoice back to active invoices.
+  Future<void> restoreInvoice(String id) async {
+    final index = _deletedInvoices.indexWhere((inv) => inv.id == id);
+    if (index == -1) return;
+
+    final invoice = _deletedInvoices.removeAt(index);
+
+    // Deduct stock again
+    for (final item in invoice.items) {
+      final pIndex = _products.indexWhere((p) => p.id == item.product.id);
+      if (pIndex != -1) {
+        final current = _products[pIndex];
+        final newStock = (current.stock - item.quantity.toInt()).clamp(
+          0,
+          999999,
+        );
+        _products[pIndex] = current.copyWith(stock: newStock);
+      }
+    }
+    await _saveProducts();
+
+    // Re-insert into invoices
+    _invoices.add(invoice);
+    _invoices.sort((a, b) => a.dateTime.compareTo(b.dateTime));
+
+    if (invoice.id.startsWith('INV-')) {
+      final numPart = int.tryParse(invoice.id.replaceFirst('INV-', ''));
+      if (numPart != null && numPart >= _invoiceCounter) {
+        _invoiceCounter = numPart + 1;
+      }
+    }
+
+    notifyListeners();
+    await _saveInvoices();
+    await _saveDeletedInvoices();
+  }
+
+  /// Permanently removes an invoice from Deleted History.
+  Future<void> permanentlyDeleteInvoice(String id) async {
+    _deletedInvoices.removeWhere((inv) => inv.id == id);
+    notifyListeners();
+    await _saveDeletedInvoices();
+  }
+
+  /// Clears all invoices from Deleted History.
+  Future<void> clearAllDeletedInvoices() async {
+    _deletedInvoices.clear();
+    notifyListeners();
+    await _saveDeletedInvoices();
+  }
+
   double get todaySales {
     final now = DateTime.now();
     return _invoices
-        .where((inv) =>
-            inv.dateTime.year == now.year &&
-            inv.dateTime.month == now.month &&
-            inv.dateTime.day == now.day)
+        .where(
+          (inv) =>
+              inv.dateTime.year == now.year &&
+              inv.dateTime.month == now.month &&
+              inv.dateTime.day == now.day,
+        )
         .fold(0.0, (sum, inv) => sum + inv.grandTotal);
   }
 }

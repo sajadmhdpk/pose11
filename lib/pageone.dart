@@ -1,3 +1,5 @@
+import 'widgets/server_status_dialog.dart';
+import 'services/local_order_server.dart';
 import 'package:flutter/material.dart';
 import 'screens/billing_screen.dart';
 import 'screens/draft_screen.dart';
@@ -136,6 +138,24 @@ class _PageOneState extends State<PageOne> {
               ],
             ),
             actions: [
+              IconButton(
+                icon: Container(
+                  padding: const EdgeInsets.all(7),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.18),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.wifi_tethering_rounded,
+                    color: Colors.white,
+                    size: 20,
+                  ),
+                ),
+                tooltip: 'Wi-Fi Server (Platano Order)',
+                onPressed: () {
+                  ServerStatusDialog.show(context);
+                },
+              ),
               IconButton(
                 icon: Container(
                   padding: const EdgeInsets.all(7),

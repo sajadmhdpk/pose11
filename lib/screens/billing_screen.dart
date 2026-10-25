@@ -1,9 +1,11 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'package:pose1/models/cart_item.dart';
 
 import '../models/product.dart';
+import '../models/invoice.dart';
 import '../services/billing_manager.dart';
 import '../widgets/bill_receipt_dialog.dart';
 import '../widgets/add_edit_product_dialog.dart';
@@ -21,6 +23,9 @@ class _BillingScreenState extends State<BillingScreen> {
   final TextEditingController _customerPhoneController =
       TextEditingController();
   final TextEditingController _discountController = TextEditingController();
+  final TextEditingController _cashController = TextEditingController();
+  final TextEditingController _upiController = TextEditingController();
+  final TextEditingController _cardController = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
 
   final BillingManager _billingManager = BillingManager();
@@ -35,11 +40,251 @@ class _BillingScreenState extends State<BillingScreen> {
     _customerNameController.dispose();
     _customerPhoneController.dispose();
     _discountController.dispose();
+    _cashController.dispose();
+    _upiController.dispose();
+    _cardController.dispose();
     _searchFocus.dispose();
     super.dispose();
   }
 
-  void _onGenerateBill() {
+  void _syncPaymentControllers({bool force = false}) {
+    final total = _billingManager.grandTotal;
+    final totalStr = total > 0
+        ? (total == total.roundToDouble()
+            ? total.toStringAsFixed(0)
+            : total.toStringAsFixed(2))
+        : '';
+    if (_paymentMethod == 'Cash') {
+      _cashController.text = totalStr;
+      _upiController.clear();
+      _cardController.clear();
+    } else if (_paymentMethod == 'UPI') {
+      _cashController.clear();
+      _upiController.text = totalStr;
+      _cardController.clear();
+    } else if (_paymentMethod == 'Card') {
+      _cashController.clear();
+      _upiController.clear();
+      _cardController.text = totalStr;
+    } else if (_paymentMethod == 'Split') {
+      final upi = double.tryParse(_upiController.text.trim()) ?? 0.0;
+      final card = double.tryParse(_cardController.text.trim()) ?? 0.0;
+      final rem = total - upi - card;
+      if (rem >= 0) {
+        _cashController.text = (rem == rem.roundToDouble())
+            ? rem.toStringAsFixed(0)
+            : rem.toStringAsFixed(2);
+      } else {
+        final clampedUpi = (total - card).clamp(0.0, total);
+        _upiController.text = (clampedUpi == clampedUpi.roundToDouble())
+            ? clampedUpi.toStringAsFixed(0)
+            : clampedUpi.toStringAsFixed(2);
+        _cashController.text = '0';
+      }
+    } else if (force) {
+      _cashController.text = totalStr;
+      _upiController.clear();
+      _cardController.clear();
+    }
+  }
+
+  void _onPaymentMethodSelected(String method, StateSetter? setModalState) {
+    void update() {
+      _paymentMethod = method;
+      if (method == 'Split') {
+        if (_cashController.text.trim().isEmpty &&
+            _upiController.text.trim().isEmpty &&
+            _cardController.text.trim().isEmpty) {
+          final total = _billingManager.grandTotal;
+          _cashController.text = total > 0
+              ? (total == total.roundToDouble()
+                  ? total.toStringAsFixed(0)
+                  : total.toStringAsFixed(2))
+              : '';
+        }
+      } else {
+        _syncPaymentControllers();
+      }
+    }
+
+    setState(update);
+    setModalState?.call(update);
+  }
+
+  void _showMaxExceededSnackBar() {
+    final grandTotal = _billingManager.grandTotal;
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Total bill (₹${grandTotal.toStringAsFixed(2)})-നേക്കാൾ കൂടുതൽ നൽകാൻ കഴിയില്ല!',
+        ),
+        backgroundColor: Colors.redAccent.shade700,
+        duration: const Duration(seconds: 1),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  void _onPaymentFieldChanged(String sourceField, StateSetter? setModalState) {
+    final grandTotal = _billingManager.grandTotal;
+
+    if (sourceField == 'upi') {
+      double upi = double.tryParse(_upiController.text.trim()) ?? 0.0;
+      final card = double.tryParse(_cardController.text.trim()) ?? 0.0;
+      final maxAllowed = (grandTotal - card).clamp(0.0, grandTotal);
+
+      if (upi > maxAllowed) {
+        upi = maxAllowed;
+        _upiController.text = (upi == upi.roundToDouble())
+            ? upi.toStringAsFixed(0)
+            : upi.toStringAsFixed(2);
+        _upiController.selection = TextSelection.fromPosition(
+          TextPosition(offset: _upiController.text.length),
+        );
+        _showMaxExceededSnackBar();
+      }
+
+      final rem = (grandTotal - upi - card).clamp(0.0, grandTotal);
+      _cashController.text = (rem > 0)
+          ? (rem == rem.roundToDouble()
+              ? rem.toStringAsFixed(0)
+              : rem.toStringAsFixed(2))
+          : '0';
+
+      if (_paymentMethod != 'Split') {
+        _paymentMethod = (upi > 0 && rem > 0) ? 'Split' : (upi > 0 ? 'UPI' : 'Cash');
+      }
+    } else if (sourceField == 'card') {
+      double card = double.tryParse(_cardController.text.trim()) ?? 0.0;
+      final upi = double.tryParse(_upiController.text.trim()) ?? 0.0;
+      final maxAllowed = (grandTotal - upi).clamp(0.0, grandTotal);
+
+      if (card > maxAllowed) {
+        card = maxAllowed;
+        _cardController.text = (card == card.roundToDouble())
+            ? card.toStringAsFixed(0)
+            : card.toStringAsFixed(2);
+        _cardController.selection = TextSelection.fromPosition(
+          TextPosition(offset: _cardController.text.length),
+        );
+        _showMaxExceededSnackBar();
+      }
+
+      final rem = (grandTotal - card - upi).clamp(0.0, grandTotal);
+      _cashController.text = (rem > 0)
+          ? (rem == rem.roundToDouble()
+              ? rem.toStringAsFixed(0)
+              : rem.toStringAsFixed(2))
+          : '0';
+
+      if (_paymentMethod != 'Split') {
+        _paymentMethod = (card > 0 && (rem > 0 || upi > 0)) ? 'Split' : (card > 0 ? 'Card' : 'Cash');
+      }
+    } else if (sourceField == 'cash') {
+      double cash = double.tryParse(_cashController.text.trim()) ?? 0.0;
+      final upi = double.tryParse(_upiController.text.trim()) ?? 0.0;
+      final card = double.tryParse(_cardController.text.trim()) ?? 0.0;
+      final maxAllowed = (grandTotal - card).clamp(0.0, grandTotal);
+
+      if (cash > maxAllowed) {
+        cash = maxAllowed;
+        _cashController.text = (cash == cash.roundToDouble())
+            ? cash.toStringAsFixed(0)
+            : cash.toStringAsFixed(2);
+        _cashController.selection = TextSelection.fromPosition(
+          TextPosition(offset: _cashController.text.length),
+        );
+        _showMaxExceededSnackBar();
+      }
+
+      final rem = (grandTotal - cash - card).clamp(0.0, grandTotal);
+      _upiController.text = (rem > 0)
+          ? (rem == rem.roundToDouble()
+              ? rem.toStringAsFixed(0)
+              : rem.toStringAsFixed(2))
+          : '0';
+
+      if (_paymentMethod != 'Split') {
+        _paymentMethod = (cash > 0 && rem > 0) ? 'Split' : (cash > 0 ? 'Cash' : 'UPI');
+      }
+    }
+
+    _updatePaymentMethodFromAmounts();
+
+    void update() {}
+    setState(update);
+    setModalState?.call(update);
+  }
+
+  void _updatePaymentMethodFromAmounts() {
+    final cash = double.tryParse(_cashController.text.trim()) ?? 0.0;
+    final upi = double.tryParse(_upiController.text.trim()) ?? 0.0;
+    final card = double.tryParse(_cardController.text.trim()) ?? 0.0;
+
+    int nonZero = 0;
+    if (cash > 0) nonZero++;
+    if (upi > 0) nonZero++;
+    if (card > 0) nonZero++;
+
+    if (nonZero > 1) {
+      _paymentMethod = 'Split';
+    } else if (nonZero == 1 && _paymentMethod != 'Split') {
+      if (cash > 0) _paymentMethod = 'Cash';
+      if (upi > 0) _paymentMethod = 'UPI';
+      if (card > 0) _paymentMethod = 'Card';
+    }
+  }
+
+  double get _totalEntered {
+    final cash = double.tryParse(_cashController.text.trim()) ?? 0.0;
+    final upi = double.tryParse(_upiController.text.trim()) ?? 0.0;
+    final card = double.tryParse(_cardController.text.trim()) ?? 0.0;
+    return cash + upi + card;
+  }
+
+  double _getRemainderExcluding(TextEditingController excluded) {
+    final grandTotal = _billingManager.grandTotal;
+    double other = 0.0;
+    if (excluded != _cashController) {
+      other += double.tryParse(_cashController.text.trim()) ?? 0.0;
+    }
+    if (excluded != _upiController) {
+      other += double.tryParse(_upiController.text.trim()) ?? 0.0;
+    }
+    if (excluded != _cardController) {
+      other += double.tryParse(_cardController.text.trim()) ?? 0.0;
+    }
+    final rem = grandTotal - other;
+    return rem > 0 ? rem : 0.0;
+  }
+
+  void _fillRemainingInto(
+    TextEditingController targetController,
+    StateSetter? setModalState,
+  ) {
+    final rem = _getRemainderExcluding(targetController);
+    if (rem > 0) {
+      targetController.text = (rem == rem.roundToDouble())
+          ? rem.toStringAsFixed(0)
+          : rem.toStringAsFixed(2);
+      _updatePaymentMethodFromAmounts();
+      setState(() {});
+      setModalState?.call(() {});
+    }
+  }
+
+  void _clearBillState() {
+    _customerNameController.clear();
+    _customerPhoneController.clear();
+    _discountController.clear();
+    _cashController.clear();
+    _upiController.clear();
+    _cardController.clear();
+    _paymentMethod = 'Cash';
+  }
+
+  void _onOrderPressed(BuildContext sheetContext, {required bool isBottomSheet}) {
     if (_billingManager.cart.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -50,24 +295,341 @@ class _BillingScreenState extends State<BillingScreen> {
       return;
     }
 
+    final nameController =
+        TextEditingController(text: _customerNameController.text.trim());
+    final phoneController =
+        TextEditingController(text: _customerPhoneController.text.trim());
+    final addressController = TextEditingController();
+
+    showDialog(
+      context: sheetContext,
+      barrierDismissible: false,
+      builder: (dialogCtx) {
+        return AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          titlePadding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
+          contentPadding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+          actionsPadding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+          title: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFF7ED),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFFED7AA)),
+                ),
+                child: const Icon(
+                  Icons.delivery_dining_rounded,
+                  color: Color(0xFFEA580C),
+                  size: 22,
+                ),
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Delivery Order Details',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w900,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+                    SizedBox(height: 1),
+                    Text(
+                      'Enter customer place & address',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: Colors.black54,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: nameController,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    labelText: 'Customer Name',
+                    hintText: 'e.g. Rahul',
+                    prefixIcon: const Icon(Icons.person_outline, size: 20),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: phoneController,
+                  keyboardType: TextInputType.phone,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    labelText: 'Phone Number',
+                    hintText: 'e.g. 9876543210',
+                    prefixIcon: const Icon(Icons.phone_outlined, size: 20),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: addressController,
+                  maxLines: 2,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    labelText: 'Place / Address',
+                    hintText: 'e.g. Beach Road, Ponnani / House No.',
+                    prefixIcon: const Icon(Icons.location_on_outlined, size: 20),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.grey.shade100,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'Total Bill:',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
+                      Text(
+                        '₹${_billingManager.grandTotal.toStringAsFixed(2)}',
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w900,
+                          color: Color(0xFFC2410C),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogCtx),
+              child: const Text('Cancel', style: TextStyle(color: Colors.grey)),
+            ),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFFEA580C),
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              icon: const Icon(Icons.receipt_long_rounded, size: 18),
+              label: const Text(
+                'Generate Bill',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              onPressed: () {
+                final customerName = nameController.text.trim().isEmpty
+                    ? 'Delivery Customer'
+                    : nameController.text.trim();
+                final customerPhone = phoneController.text.trim();
+                final customerAddress = addressController.text.trim();
+
+                Navigator.pop(dialogCtx); // close dialog
+
+                if (isBottomSheet && Navigator.canPop(sheetContext)) {
+                  Navigator.pop(sheetContext); // close bottomsheet
+                }
+
+                // 1. Save to Draft Orders (Delivery Orders Tab) — NOT added to history!
+                final draftOrder = _billingManager.saveCurrentCartAsDraft(
+                  customerName: customerName,
+                  customerPhone: customerPhone,
+                  customerAddress: customerAddress,
+                  note: customerAddress,
+                  type: 'order',
+                  orderType: 'Delivery',
+                  clearCartAfter: true,
+                );
+
+                _clearBillState();
+                setState(() {});
+
+                // 2. Generate preview invoice object (for viewing/printing receipt popup)
+                final previewInvoice = Invoice(
+                  id: draftOrder.id,
+                  dateTime: draftOrder.dateTime,
+                  customerName: draftOrder.customerName,
+                  customerPhone: draftOrder.customerPhone,
+                  customerAddress: draftOrder.customerAddress,
+                  items: draftOrder.items,
+                  subtotal: draftOrder.subtotal,
+                  discount: draftOrder.discount,
+                  grandTotal: draftOrder.grandTotal,
+                  paymentMethod: _paymentMethod,
+                  orderType: 'Delivery',
+                );
+
+                // 3. Show Bill Receipt popup
+                showDialog(
+                  context: this.context,
+                  barrierDismissible: false,
+                  builder: (ctx) => BillReceiptDialog(invoice: previewInvoice),
+                );
+              },
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Invoice? _onGenerateBill({
+    String orderType = '',
+    bool saveToDraftOrders = false,
+  }) {
+    if (_billingManager.cart.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please add at least one item to bill!'),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+      return null;
+    }
+
+    // --- Delivery Order: save to draft only, return preview invoice for popup (NOT in history) ---
+    // Real invoice in history is added only when delivery status is marked "Delivered" from Draft screen
+    if (saveToDraftOrders || orderType.toLowerCase() == 'delivery') {
+      final draft = _billingManager.saveCurrentCartAsDraft(
+        customerName: _customerNameController.text,
+        customerPhone: _customerPhoneController.text,
+        type: 'order',
+        orderType: orderType.isEmpty ? 'Delivery' : orderType,
+        note: 'Delivery Order',
+        clearCartAfter: true, // clear cart after saving to draft
+      );
+      // Reset bill fields
+      _clearBillState();
+      setState(() {});
+
+      // Return preview invoice so the popup dialog can be shown immediately!
+      return Invoice(
+        id: draft.id,
+        dateTime: draft.dateTime,
+        customerName: draft.customerName,
+        customerPhone: draft.customerPhone,
+        items: draft.items,
+        subtotal: draft.subtotal,
+        discount: draft.discount,
+        grandTotal: draft.grandTotal,
+        paymentMethod: _paymentMethod,
+        orderType: 'Delivery',
+      );
+    }
+
+    final grandTotal = _billingManager.grandTotal;
+    double cash = double.tryParse(_cashController.text.trim()) ?? 0.0;
+    double upi = double.tryParse(_upiController.text.trim()) ?? 0.0;
+    double card = double.tryParse(_cardController.text.trim()) ?? 0.0;
+
+    // Fallback if user didn't enter anything in any payment box
+    if (cash == 0 && upi == 0 && card == 0) {
+      if (_paymentMethod == 'UPI') {
+        upi = grandTotal;
+      } else if (_paymentMethod == 'Card') {
+        card = grandTotal;
+      } else {
+        cash = grandTotal;
+      }
+    }
+
+    final totalPaid = cash + upi + card;
+
+    if (totalPaid < (grandTotal - 0.01)) {
+      final remaining = grandTotal - totalPaid;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Payment incomplete! Remaining to pay: ₹${remaining.toStringAsFixed(2)}',
+          ),
+          backgroundColor: Colors.redAccent.shade700,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return null;
+    }
+
+    int nonZero = 0;
+    if (cash > 0) nonZero++;
+    if (upi > 0) nonZero++;
+    if (card > 0) nonZero++;
+
+    // Validation: payment cannot exceed total bill amount under ANY circumstance
+    if (totalPaid > (grandTotal + 0.01)) {
+      final excess = totalPaid - grandTotal;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Total bill (₹${grandTotal.toStringAsFixed(2)})-നേക്കാൾ കൂടുതൽ നൽകാൻ കഴിയില്ല! (Exceeds by ₹${excess.toStringAsFixed(2)})',
+          ),
+          backgroundColor: Colors.redAccent.shade700,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return null;
+    }
+
+    String finalMethod = _paymentMethod;
+    if (nonZero > 1) {
+      finalMethod = 'Split';
+    } else if (cash > 0 && upi == 0 && card == 0) {
+      finalMethod = 'Cash';
+    } else if (upi > 0 && cash == 0 && card == 0) {
+      finalMethod = 'UPI';
+    } else if (card > 0 && cash == 0 && upi == 0) {
+      finalMethod = 'Card';
+    }
+
+    // If extra cash tendered, clamp the stored cash so revenue matches total
+    double recordedCash = cash;
+    if (totalPaid > grandTotal && cash > 0) {
+      recordedCash = (grandTotal - (upi + card)).clamp(0.0, double.infinity);
+    }
+
     final invoice = _billingManager.checkout(
       customerName: _customerNameController.text,
       customerPhone: _customerPhoneController.text,
-      paymentMethod: _paymentMethod,
+      paymentMethod: finalMethod,
+      cashAmount: recordedCash,
+      upiAmount: upi,
+      cardAmount: card,
+      orderType: orderType,
     );
 
-    // Reset fields
-    _customerNameController.clear();
-    _customerPhoneController.clear();
-    _discountController.clear();
+    // Reset bill fields
+    _clearBillState();
+    setState(() {});
 
-    // Show Printable Receipt
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => BillReceiptDialog(invoice: invoice),
-    );
+    return invoice;
   }
+
 
   @override
   Widget build(BuildContext context) {
@@ -181,7 +743,7 @@ class _BillingScreenState extends State<BillingScreen> {
                         ),
                         const SizedBox(width: 9),
                         Text(
-                          'Categories',
+                          'Categoriessss',
                           style: TextStyle(
                             fontSize: 20,
                             fontWeight: FontWeight.w900,
@@ -287,7 +849,7 @@ class _BillingScreenState extends State<BillingScreen> {
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
                     itemCount: categories.length,
-                    separatorBuilder: (_, _) => const SizedBox(width: 7),
+                    separatorBuilder: (_, __) => const SizedBox(width: 7),
                     itemBuilder: (context, index) {
                       final cat = categories[index];
                       final isSelected = _selectedCategory == cat;
@@ -469,7 +1031,7 @@ class _BillingScreenState extends State<BillingScreen> {
                       color: Colors.black,
                     ),
                     decoration: InputDecoration(
-                      hintText: 'Search items...',
+                      hintText: 'Searchss items...',
                       hintStyle: const TextStyle(
                         color: Colors.black54,
                         fontSize: 13,
@@ -676,6 +1238,8 @@ class _BillingScreenState extends State<BillingScreen> {
       case 'coffee':
       case 'tea':
         return Icons.coffee_rounded;
+      case 'falooda':
+        return Icons.ramen_dining_rounded;
       default:
         return Icons.restaurant_menu_rounded;
     }
@@ -893,7 +1457,7 @@ class _BillingScreenState extends State<BillingScreen> {
                               vertical: 2,
                             ),
                             decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.75),
+                              color: Colors.black,
                               borderRadius: BorderRadius.circular(5),
                             ),
                             child: Row(
@@ -1178,7 +1742,7 @@ class _BillingScreenState extends State<BillingScreen> {
                           vertical: 2,
                         ),
                         decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.75),
+                          color: Colors.black,
                           borderRadius: BorderRadius.circular(5),
                         ),
                         child: Row(
@@ -1479,6 +2043,53 @@ class _BillingScreenState extends State<BillingScreen> {
                         ),
                       ),
                     ],
+                    if (_billingManager.editingDeliveryOrder != null) ...[
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFF7ED),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: const Color(0xFFFED7AA)),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.delivery_dining_rounded,
+                                size: 16, color: Color(0xFFEA580C)),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                'Editing Delivery #${_billingManager.editingDeliveryOrder!.id} (${_billingManager.editingDeliveryOrder!.customerName})',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 12,
+                                  color: Color(0xFFC2410C),
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            InkWell(
+                              onTap: () {
+                                _billingManager.cancelEditingDeliveryOrder();
+                                _clearBillState();
+                              },
+                              child: const Padding(
+                                padding: EdgeInsets.symmetric(horizontal: 4),
+                                child: Text(
+                                  'Cancel',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.redAccent,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
@@ -1538,9 +2149,7 @@ class _BillingScreenState extends State<BillingScreen> {
                                             customerPhone:
                                                 _customerPhoneController.text,
                                           );
-                                      _customerNameController.clear();
-                                      _customerPhoneController.clear();
-                                      _discountController.clear();
+                                      _clearBillState();
                                       if (isBottomSheet &&
                                           Navigator.canPop(context)) {
                                         Navigator.pop(context);
@@ -1595,7 +2204,11 @@ class _BillingScreenState extends State<BillingScreen> {
                                     fontSize: 12.5,
                                   ),
                                 ),
-                                onPressed: () => _billingManager.clearCart(),
+                                onPressed: () {
+                                  _billingManager.clearCart();
+                                  _clearBillState();
+                                  setState(() {});
+                                },
                               ),
                             ],
                             if (isBottomSheet) ...[
@@ -1749,8 +2362,11 @@ class _BillingScreenState extends State<BillingScreen> {
                       ),
                     ],
                   ),
-                  child: Column(
-                    children: [
+                  child: SingleChildScrollView(
+                    physics: const ClampingScrollPhysics(),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
                       // Customer name & phone
                       Row(
                         children: [
@@ -1794,56 +2410,7 @@ class _BillingScreenState extends State<BillingScreen> {
                       ),
                       const SizedBox(height: 10),
 
-                      // Payment mode selector
-                      Row(
-                        children: [
-                          const Text(
-                            'Payment: ',
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 13,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: SegmentedButton<String>(
-                              segments: const [
-                                ButtonSegment(
-                                  value: 'Cash',
-                                  label: Text(
-                                    'Cash',
-                                    style: TextStyle(fontSize: 12),
-                                  ),
-                                ),
-                                ButtonSegment(
-                                  value: 'UPI',
-                                  label: Text(
-                                    'UPI / GPay',
-                                    style: TextStyle(fontSize: 12),
-                                  ),
-                                ),
-                                ButtonSegment(
-                                  value: 'Card',
-                                  label: Text(
-                                    'Card',
-                                    style: TextStyle(fontSize: 12),
-                                  ),
-                                ),
-                              ],
-                              selected: {_paymentMethod},
-                              onSelectionChanged: (val) {
-                                setState(() => _paymentMethod = val.first);
-                                setModalState?.call(
-                                  () => _paymentMethod = val.first,
-                                );
-                              },
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-
-                      // Calculations
+                      // Subtotal & Discount row
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
@@ -1900,69 +2467,255 @@ class _BillingScreenState extends State<BillingScreen> {
                               onChanged: (val) {
                                 final d = double.tryParse(val) ?? 0.0;
                                 _billingManager.setDiscount(d);
+                                _syncPaymentControllers();
+                                setModalState?.call(() {});
                               },
                             ),
                           ),
                         ],
                       ),
-                      const Divider(height: 16),
+                      const SizedBox(height: 8),
 
-                      // Grand Total & Print Button
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'Grand Total',
-                                style: TextStyle(
-                                  color: Colors.black87,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                              Text(
-                                '₹${_billingManager.grandTotal.toStringAsFixed(2)}',
-                                style: TextStyle(
-                                  fontSize: 24,
-                                  fontWeight: FontWeight.w900,
-                                  color: Colors.teal.shade900,
-                                ),
-                              ),
-                            ],
+                      // Grand Total Banner
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 7,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.teal.shade50,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: Colors.teal.shade300,
+                            width: 1.2,
                           ),
-                          FilledButton.icon(
-                            style: FilledButton.styleFrom(
-                              backgroundColor: Colors.teal,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 20,
-                                vertical: 10,
-                              ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                            ),
-                            icon: const Icon(Icons.print_outlined),
-                            label: const Text(
-                              'Generate Bill',
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text(
+                              'Grand Total',
                               style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 15,
+                                color: Colors.black87,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
                               ),
                             ),
-                            onPressed: () {
-                              if (isBottomSheet && Navigator.canPop(context)) {
-                                Navigator.pop(context);
-                              }
-                              _onGenerateBill();
-                            },
-                          ),
-                        ],
+                            Text(
+                              '₹${_billingManager.grandTotal.toStringAsFixed(2)}',
+                              style: TextStyle(
+                                fontSize: 20,
+                                fontWeight: FontWeight.w900,
+                                color: Colors.teal.shade900,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
+                      const SizedBox(height: 10),
+
+                      // Payment Mode & Split Inputs (Cash, GPay, Card)
+                      _buildPaymentSection(setModalState),
+                      const SizedBox(height: 10),
+
+                      if (_billingManager.editingDeliveryOrder != null) ...[
+                        Row(
+                          children: [
+                            // Cancel Editing button
+                            Expanded(
+                              flex: 1,
+                              child: SizedBox(
+                                height: 46,
+                                child: OutlinedButton(
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: Colors.redAccent,
+                                    side: const BorderSide(
+                                        color: Colors.redAccent),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                  ),
+                                  onPressed: () {
+                                    _billingManager.cancelEditingDeliveryOrder();
+                                    _clearBillState();
+                                    if (isBottomSheet &&
+                                        Navigator.canPop(context)) {
+                                      Navigator.pop(context);
+                                    }
+                                  },
+                                  child: const Text(
+                                    'Cancel',
+                                    style: TextStyle(fontWeight: FontWeight.bold),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+
+                            // Update & Save Order (Add & Continue)
+                            Expanded(
+                              flex: 3,
+                              child: SizedBox(
+                                height: 46,
+                                child: FilledButton.icon(
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: const Color(0xFFEA580C),
+                                    foregroundColor: Colors.white,
+                                    elevation: 0,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                  ),
+                                  icon: const Icon(Icons.check_circle_rounded,
+                                      size: 19),
+                                  label: const Text(
+                                    'Update & Save Order',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w900,
+                                      fontSize: 14.5,
+                                    ),
+                                  ),
+                                  onPressed: () {
+                                    if (_billingManager.cart.isEmpty) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(
+                                          content: Text('Cart cannot be empty!'),
+                                          backgroundColor: Colors.redAccent,
+                                        ),
+                                      );
+                                      return;
+                                    }
+
+                                    final orderId = _billingManager
+                                        .editingDeliveryOrder!.id;
+                                    _billingManager.saveEditingDeliveryOrder();
+
+                                    _clearBillState();
+
+                                    if (isBottomSheet &&
+                                        Navigator.canPop(context)) {
+                                      Navigator.pop(context);
+                                    }
+
+                                    ScaffoldMessenger.of(this.context)
+                                        .showSnackBar(
+                                      SnackBar(
+                                        content: Row(
+                                          children: [
+                                            const Icon(
+                                                Icons.check_circle_rounded,
+                                                color: Colors.white,
+                                                size: 18),
+                                            const SizedBox(width: 8),
+                                            Expanded(
+                                              child: Text(
+                                                'Delivery Order #$orderId updated directly! ✓',
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        backgroundColor:
+                                            const Color(0xFFEA580C),
+                                        behavior: SnackBarBehavior.floating,
+                                        duration: const Duration(seconds: 3),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ] else ...[
+                        // Action Buttons: Order on Left & Generate Bill on Right
+                        Row(
+                          children: [
+                            // Order Container Button
+                            Expanded(
+                              flex: 2,
+                              child: SizedBox(
+                                height: 44,
+                                child: FilledButton.icon(
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: const Color(0xFFEA580C),
+                                    foregroundColor: Colors.white,
+                                    elevation: 0,
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 6),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                  ),
+                                  icon: const Icon(Icons.receipt_long_rounded,
+                                      size: 18),
+                                  label: const Text(
+                                    'Order',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 14.5,
+                                    ),
+                                  ),
+                                  onPressed: () {
+                                    _onOrderPressed(
+                                      context,
+                                      isBottomSheet: isBottomSheet,
+                                    );
+                                  },
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+
+                            // Generate Bill Button
+                            Expanded(
+                              flex: 3,
+                              child: SizedBox(
+                                height: 44,
+                                child: FilledButton.icon(
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: Colors.teal,
+                                    foregroundColor: Colors.white,
+                                    elevation: 0,
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 6),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                  ),
+                                  icon: const Icon(Icons.print_outlined,
+                                      size: 18),
+                                  label: const Text(
+                                    'Generate Bill',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 14.5,
+                                    ),
+                                  ),
+                                  onPressed: () {
+                                    final invoice = _onGenerateBill();
+                                    if (invoice != null) {
+                                      if (isBottomSheet &&
+                                          Navigator.canPop(context)) {
+                                        Navigator.pop(context);
+                                      }
+                                      showDialog(
+                                        context: this.context,
+                                        barrierDismissible: false,
+                                        builder: (ctx) => BillReceiptDialog(
+                                            invoice: invoice),
+                                      );
+                                    }
+                                  },
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ],
                   ),
                 ),
+              ),
               ],
             ],
           ),
@@ -1971,7 +2724,444 @@ class _BillingScreenState extends State<BillingScreen> {
     );
   }
 
+  // --- Payment Section with Cash, GPay, Card Typing & Status ---
+  Widget _buildPaymentSection(StateSetter? setModalState) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // Mode Selector Chips
+        Row(
+          children: [
+            const Text(
+              'Pay Mode: ',
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: 12.5,
+                color: Color(0xFF0F172A),
+              ),
+            ),
+            const SizedBox(width: 4),
+            Expanded(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    _buildModeChip('Cash', Icons.payments_outlined, const Color(0xFF059669), setModalState),
+                    const SizedBox(width: 4),
+                    _buildModeChip('UPI', Icons.qr_code_2, Colors.purple.shade700, setModalState, labelOverride: 'GPay'),
+                    const SizedBox(width: 4),
+                    _buildModeChip('Card', Icons.credit_card, Colors.blue.shade700, setModalState),
+                    const SizedBox(width: 4),
+                    _buildModeChip('Split', Icons.call_split_rounded, Colors.orange.shade800, setModalState),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+
+        // Three Amount Input Cards: Cash, GPay, Card
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: _buildPaymentInputCard(
+                title: 'Cash',
+                icon: Icons.payments_outlined,
+                color: const Color(0xFF059669),
+                controller: _cashController,
+                inputFormatters: [
+                  _MaxAmountFormatter(
+                    getMax: () {
+                      final grandTotal = _billingManager.grandTotal;
+                      final card = double.tryParse(_cardController.text.trim()) ?? 0.0;
+                      return (grandTotal - card).clamp(0.0, grandTotal);
+                    },
+                    onExceeded: _showMaxExceededSnackBar,
+                  ),
+                ],
+                onChanged: () => _onPaymentFieldChanged('cash', setModalState),
+                onFillRemainder: () => _fillRemainingInto(_cashController, setModalState),
+                showFillChip: _cashController.text.trim().isEmpty ||
+                    (double.tryParse(_cashController.text.trim()) ?? 0) == 0,
+                remainderAmount: _getRemainderExcluding(_cashController),
+              ),
+            ),
+            const SizedBox(width: 5),
+            Expanded(
+              child: _buildPaymentInputCard(
+                title: 'GPay',
+                icon: Icons.qr_code_2,
+                color: Colors.purple.shade700,
+                controller: _upiController,
+                inputFormatters: [
+                  _MaxAmountFormatter(
+                    getMax: () {
+                      final grandTotal = _billingManager.grandTotal;
+                      final card = double.tryParse(_cardController.text.trim()) ?? 0.0;
+                      return (grandTotal - card).clamp(0.0, grandTotal);
+                    },
+                    onExceeded: _showMaxExceededSnackBar,
+                  ),
+                ],
+                onChanged: () => _onPaymentFieldChanged('upi', setModalState),
+                onFillRemainder: () => _fillRemainingInto(_upiController, setModalState),
+                showFillChip: _upiController.text.trim().isEmpty ||
+                    (double.tryParse(_upiController.text.trim()) ?? 0) == 0,
+                remainderAmount: _getRemainderExcluding(_upiController),
+              ),
+            ),
+            const SizedBox(width: 5),
+            Expanded(
+              child: _buildPaymentInputCard(
+                title: 'Card',
+                icon: Icons.credit_card,
+                color: Colors.blue.shade700,
+                controller: _cardController,
+                inputFormatters: [
+                  _MaxAmountFormatter(
+                    getMax: () {
+                      final grandTotal = _billingManager.grandTotal;
+                      final upi = double.tryParse(_upiController.text.trim()) ?? 0.0;
+                      return (grandTotal - upi).clamp(0.0, grandTotal);
+                    },
+                    onExceeded: _showMaxExceededSnackBar,
+                  ),
+                ],
+                onChanged: () => _onPaymentFieldChanged('card', setModalState),
+                onFillRemainder: () => _fillRemainingInto(_cardController, setModalState),
+                showFillChip: _cardController.text.trim().isEmpty ||
+                    (double.tryParse(_cardController.text.trim()) ?? 0) == 0,
+                remainderAmount: _getRemainderExcluding(_cardController),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 7),
+
+        // Real-time Status / Remainder / Change bar
+        _buildPaymentStatusBar(),
+      ],
+    );
+  }
+
+  Widget _buildModeChip(
+    String method,
+    IconData icon,
+    Color color,
+    StateSetter? setModalState, {
+    String? labelOverride,
+  }) {
+    final isSelected = _paymentMethod.toLowerCase() == method.toLowerCase();
+    return InkWell(
+      onTap: () => _onPaymentMethodSelected(method, setModalState),
+      borderRadius: BorderRadius.circular(8),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: isSelected ? color : Colors.grey.shade100,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: isSelected ? color : Colors.grey.shade300,
+            width: isSelected ? 1.4 : 1,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 13,
+              color: isSelected ? Colors.white : Colors.black87,
+            ),
+            const SizedBox(width: 3.5),
+            Text(
+              labelOverride ?? method,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: isSelected ? FontWeight.w900 : FontWeight.w700,
+                color: isSelected ? Colors.white : Colors.black87,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPaymentInputCard({
+    required String title,
+    required IconData icon,
+    required Color color,
+    required TextEditingController controller,
+    List<TextInputFormatter>? inputFormatters,
+    required VoidCallback onChanged,
+    required VoidCallback onFillRemainder,
+    required bool showFillChip,
+    required double remainderAmount,
+  }) {
+    final hasValue = controller.text.trim().isNotEmpty &&
+        (double.tryParse(controller.text.trim()) ?? 0) > 0;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+      decoration: BoxDecoration(
+        color: hasValue ? color.withValues(alpha: 0.05) : const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(9),
+        border: Border.all(
+          color: hasValue ? color : Colors.grey.shade300,
+          width: hasValue ? 1.5 : 1,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, size: 13, color: color),
+                  const SizedBox(width: 3),
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: color,
+                    ),
+                  ),
+                ],
+              ),
+              if (showFillChip && remainderAmount > 0.01)
+                InkWell(
+                  onTap: onFillRemainder,
+                  borderRadius: BorderRadius.circular(4),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: color.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      '+₹${remainderAmount.toStringAsFixed(0)}',
+                      style: TextStyle(
+                        fontSize: 9,
+                        fontWeight: FontWeight.w800,
+                        color: color,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 3),
+          SizedBox(
+            height: 30,
+            child: TextField(
+              controller: controller,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              inputFormatters: inputFormatters,
+              style: const TextStyle(
+                fontWeight: FontWeight.w900,
+                fontSize: 13,
+                color: Colors.black,
+              ),
+              onChanged: (_) => onChanged(),
+              decoration: InputDecoration(
+                isDense: true,
+                hintText: '0.00',
+                hintStyle: TextStyle(
+                  color: Colors.grey.shade400,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.normal,
+                ),
+                prefixText: '₹ ',
+                prefixStyle: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 11,
+                  color: Colors.grey.shade600,
+                ),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 3,
+                  vertical: 5,
+                ),
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPaymentStatusBar() {
+    final grandTotal = _billingManager.grandTotal;
+    final totalPaid = _totalEntered;
+    final diff = totalPaid - grandTotal;
+
+    if (totalPaid == 0) {
+      String modeLabel = _paymentMethod == 'UPI' ? 'GPay' : _paymentMethod;
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4.5),
+        decoration: BoxDecoration(
+          color: Colors.grey.shade100,
+          borderRadius: BorderRadius.circular(7),
+          border: Border.all(color: Colors.grey.shade300),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.info_outline, size: 13, color: Colors.grey.shade700),
+            const SizedBox(width: 5),
+            Expanded(
+              child: Text(
+                'Default: ₹${grandTotal.toStringAsFixed(2)} via $modeLabel',
+                style: TextStyle(
+                  fontSize: 10.5,
+                  color: Colors.grey.shade800,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (diff.abs() < 0.01) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4.5),
+        decoration: BoxDecoration(
+          color: const Color(0xFFECFDF5),
+          borderRadius: BorderRadius.circular(7),
+          border: Border.all(color: const Color(0xFFA7F3D0)),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.check_circle_rounded, size: 14, color: Color(0xFF059669)),
+            const SizedBox(width: 5),
+            Text(
+              'Total: ₹${totalPaid.toStringAsFixed(2)}',
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+                color: Color(0xFF065F46),
+              ),
+            ),
+            const Spacer(),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+              decoration: BoxDecoration(
+                color: const Color(0xFF059669),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: const Text(
+                'Exact ✓',
+                style: TextStyle(
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w900,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (diff < 0) {
+      final remaining = -diff;
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4.5),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFFBEB),
+          borderRadius: BorderRadius.circular(7),
+          border: Border.all(color: const Color(0xFFFDE68A)),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.warning_amber_rounded, size: 14, color: Color(0xFFD97706)),
+            const SizedBox(width: 5),
+            Text(
+              'Paid: ₹${totalPaid.toStringAsFixed(2)}',
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF92400E),
+              ),
+            ),
+            const Spacer(),
+            Text(
+              'Remaining: ₹${remaining.toStringAsFixed(2)}',
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w900,
+                color: Color(0xFFDC2626),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    // In ALL modes, if totalPaid > grandTotal, show error banner
+    final excess = diff;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4.5),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFEF2F2),
+        borderRadius: BorderRadius.circular(7),
+        border: Border.all(color: const Color(0xFFFECACA)),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.error_outline_rounded,
+            size: 14,
+            color: Color(0xFFDC2626),
+          ),
+          const SizedBox(width: 5),
+          Text(
+            'Total: ₹${totalPaid.toStringAsFixed(2)}',
+            style: const TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF991B1B),
+            ),
+          ),
+          const Spacer(),
+          Text(
+            'Exceeds Total by: ₹${excess.toStringAsFixed(2)}',
+            style: const TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w900,
+              color: Color(0xFFDC2626),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _openCartBottomSheet(BuildContext context) {
+    if (_billingManager.cart.isNotEmpty &&
+        _cashController.text.trim().isEmpty &&
+        _upiController.text.trim().isEmpty &&
+        _cardController.text.trim().isEmpty) {
+      _syncPaymentControllers();
+    }
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -1987,7 +3177,7 @@ class _BillingScreenState extends State<BillingScreen> {
               child: ConstrainedBox(
                 constraints: BoxConstraints(
                   maxHeight:
-                      MediaQuery.of(bottomSheetContext).size.height * 0.88,
+                      MediaQuery.of(bottomSheetContext).size.height * 0.90,
                 ),
                 child: Container(
                   decoration: const BoxDecoration(
@@ -2020,7 +3210,7 @@ class _BillingScreenState extends State<BillingScreen> {
     return Container(
       decoration: BoxDecoration(
         gradient: LinearGradient(
-          colors: [const Color(0xFF042F2E), Colors.teal.shade900],
+          colors: [Colors.teal.shade900, const Color(0xFF0F766E)],
           begin: Alignment.centerLeft,
           end: Alignment.centerRight,
         ),
@@ -2075,14 +3265,27 @@ class _BillingScreenState extends State<BillingScreen> {
                             letterSpacing: 0.2,
                           ),
                         ),
-                        const SizedBox(height: 1),
-                        Text(
-                          '₹${_billingManager.grandTotal.toStringAsFixed(2)}',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 17,
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: -0.2,
+                        const SizedBox(height: 2),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 1.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.3),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.25),
+                            ),
+                          ),
+                          child: Text(
+                            '₹${_billingManager.grandTotal.toStringAsFixed(2)}',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: -0.2,
+                            ),
                           ),
                         ),
                       ],
@@ -2133,3 +3336,54 @@ class _BillingScreenState extends State<BillingScreen> {
     );
   }
 }
+
+class _MaxAmountFormatter extends TextInputFormatter {
+  final double Function() getMax;
+  final VoidCallback onExceeded;
+
+  _MaxAmountFormatter({required this.getMax, required this.onExceeded});
+
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final text = newValue.text.trim();
+    if (text.isEmpty) return newValue;
+
+    if (text == '.') return newValue;
+    if (text.endsWith('.')) {
+      final prefix = text.substring(0, text.length - 1);
+      final pVal = double.tryParse(prefix);
+      if (pVal != null) {
+        final max = getMax();
+        if (pVal > max + 0.0001) {
+          onExceeded();
+          return oldValue;
+        }
+      }
+      return newValue;
+    }
+
+    final val = double.tryParse(text);
+    if (val == null) {
+      return oldValue;
+    }
+
+    final max = getMax();
+    if (val > max + 0.0001) {
+      onExceeded();
+      final clamped = max;
+      final clampedStr = (clamped == clamped.roundToDouble())
+          ? clamped.toStringAsFixed(0)
+          : clamped.toStringAsFixed(2);
+      return TextEditingValue(
+        text: clampedStr,
+        selection: TextSelection.collapsed(offset: clampedStr.length),
+      );
+    }
+
+    return newValue;
+  }
+}
+
