@@ -444,7 +444,10 @@ class _BillingScreenState extends State<BillingScreen> {
                 'Generate Bill',
                 style: TextStyle(fontWeight: FontWeight.bold),
               ),
-              onPressed: () {
+              onPressed: () async {
+                final confirmed = await _confirmGenerateBillDialog(dialogCtx);
+                if (!confirmed || !dialogCtx.mounted) return;
+
                 final customerName = nameController.text.trim().isEmpty
                     ? 'Delivery Customer'
                     : nameController.text.trim();
@@ -453,7 +456,7 @@ class _BillingScreenState extends State<BillingScreen> {
 
                 Navigator.pop(dialogCtx); // close dialog
 
-                if (isBottomSheet && Navigator.canPop(sheetContext)) {
+                if (isBottomSheet && sheetContext.mounted && Navigator.canPop(sheetContext)) {
                   Navigator.pop(sheetContext); // close bottomsheet
                 }
 
@@ -498,6 +501,28 @@ class _BillingScreenState extends State<BillingScreen> {
         );
       },
     );
+  }
+
+  Future<bool> _confirmGenerateBillDialog(BuildContext dialogContext) async {
+    final result = await showDialog<bool>(
+      context: dialogContext,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Generate Bill?'),
+        content: const Text('Are you sure you want to generate this bill?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.teal),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+    return result ?? false;
   }
 
   Invoice? _onGenerateBill({
@@ -2691,13 +2716,21 @@ class _BillingScreenState extends State<BillingScreen> {
                                       fontSize: 14.5,
                                     ),
                                   ),
-                                  onPressed: () {
+                                  onPressed: () async {
+                                    final confirmed =
+                                        await _confirmGenerateBillDialog(
+                                      context,
+                                    );
+                                    if (!confirmed || !mounted) return;
+
                                     final invoice = _onGenerateBill();
                                     if (invoice != null) {
                                       if (isBottomSheet &&
+                                          context.mounted &&
                                           Navigator.canPop(context)) {
                                         Navigator.pop(context);
                                       }
+                                      if (!this.context.mounted) return;
                                       showDialog(
                                         context: this.context,
                                         barrierDismissible: false,

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../models/invoice.dart';
 import '../services/billing_manager.dart';
 import '../services/printer_service.dart';
+import '../utils/date_time_formatter.dart';
 import 'printer_selection_dialog.dart';
 import 'delete_invoice_dialog.dart';
 
@@ -23,14 +24,7 @@ class _BillReceiptDialogState extends State<BillReceiptDialog> {
   final PrinterService _printerService = PrinterService();
   bool _isPrinting = false;
 
-  String _formatDateTime(DateTime dt) {
-    final year = dt.year;
-    final month = dt.month.toString().padLeft(2, '0');
-    final day = dt.day.toString().padLeft(2, '0');
-    final hour = dt.hour.toString().padLeft(2, '0');
-    final minute = dt.minute.toString().padLeft(2, '0');
-    return '$day-$month-$year $hour:$minute';
-  }
+  String _formatDateTime(DateTime dt) => formatDateTime12h(dt);
 
   Future<void> _handlePrint() async {
     setState(() => _isPrinting = true);

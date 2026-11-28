@@ -3,6 +3,7 @@ import 'package:esc_pos_utils_plus/esc_pos_utils_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/invoice.dart';
+import '../utils/date_time_formatter.dart';
 
 class PrinterService {
   static final PrinterService _instance = PrinterService._internal();
@@ -111,14 +112,7 @@ class PrinterService {
   }
 
   /// Format date time helper
-  String _formatDateTime(DateTime dt) {
-    final day = dt.day.toString().padLeft(2, '0');
-    final month = dt.month.toString().padLeft(2, '0');
-    final year = dt.year;
-    final hour = dt.hour.toString().padLeft(2, '0');
-    final minute = dt.minute.toString().padLeft(2, '0');
-    return '$day-$month-$year $hour:$minute';
-  }
+  String _formatDateTime(DateTime dt) => formatDateTime12h(dt);
 
   /// Generate ESC/POS receipt bytes for 80mm paper
   Future<List<int>> generate80mmReceiptBytes(Invoice invoice) async {

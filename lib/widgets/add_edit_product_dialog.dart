@@ -23,6 +23,7 @@ class _AddEditProductDialogState extends State<AddEditProductDialog> {
 
   String? _imagePath;
   final ImagePicker _picker = ImagePicker();
+  bool _isSaving = false;
 
   String _selectedCategory = 'Avil Milk';
 
@@ -175,61 +176,77 @@ class _AddEditProductDialogState extends State<AddEditProductDialog> {
   }
 
   Future<void> _saveProduct() async {
+    if (_isSaving) return;
     if (!_formKey.currentState!.validate()) return;
 
-    final name = _nameController.text.trim().toUpperCase();
-    final price = double.tryParse(_priceController.text.trim()) ?? 0.0;
-    final code = _codeController.text.trim();
+    setState(() => _isSaving = true);
+    try {
+      final name = _nameController.text.trim().toUpperCase();
+      final price = double.tryParse(_priceController.text.trim()) ?? 0.0;
+      final code = _codeController.text.trim();
 
-    final manager = BillingManager();
-    final productId = widget.productToEdit?.id ?? DateTime.now().millisecondsSinceEpoch.toString();
+      final manager = BillingManager();
+      final productId =
+          widget.productToEdit?.id ??
+          DateTime.now().millisecondsSinceEpoch.toString();
 
-    String? finalImagePath = _imagePath;
-    if (finalImagePath != null && File(finalImagePath).existsSync()) {
-      // Persist into permanent Platano_POS/images directory so it survives uninstall
-      final savedPath = await BackupService.persistImageFile(finalImagePath, productId);
-      if (savedPath != null) {
-        finalImagePath = savedPath;
+      String? finalImagePath = _imagePath;
+      if (finalImagePath != null && File(finalImagePath).existsSync()) {
+        // Persist into permanent Platano_POS/images directory so it survives uninstall
+        final savedPath = await BackupService.persistImageFile(
+          finalImagePath,
+          productId,
+        );
+        if (savedPath != null) {
+          finalImagePath = savedPath;
+        }
+      }
+
+      if (widget.productToEdit != null) {
+        // Edit existing
+        final updated = widget.productToEdit!.copyWith(
+          name: name,
+          price: price,
+          category: _selectedCategory,
+          code: code,
+          imagePath: finalImagePath,
+          clearImage: finalImagePath == null,
+        );
+        await manager.updateProduct(updated);
+      } else {
+        // Add new
+        final newProduct = Product(
+          id: productId,
+          name: name,
+          price: price,
+          category: _selectedCategory,
+          code: code.isEmpty ? '${manager.products.length + 101}' : code,
+          imagePath: finalImagePath,
+        );
+        await manager.addProduct(newProduct);
+      }
+
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      if (ModalRoute.of(context)?.isCurrent ?? false) {
+        Navigator.of(context).pop(true);
+      }
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(
+            widget.productToEdit != null
+                ? 'Item updated successfully!'
+                : 'Item added successfully! ✅',
+          ),
+          backgroundColor: Colors.teal.shade800,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isSaving = false);
       }
     }
-
-    if (widget.productToEdit != null) {
-      // Edit existing
-      final updated = widget.productToEdit!.copyWith(
-        name: name,
-        price: price,
-        category: _selectedCategory,
-        code: code,
-        imagePath: finalImagePath,
-        clearImage: finalImagePath == null,
-      );
-      await manager.updateProduct(updated);
-    } else {
-      // Add new
-      final newProduct = Product(
-        id: productId,
-        name: name,
-        price: price,
-        category: _selectedCategory,
-        code: code.isEmpty ? '${manager.products.length + 101}' : code,
-        imagePath: finalImagePath,
-      );
-      await manager.addProduct(newProduct);
-    }
-
-    if (!mounted) return;
-    Navigator.of(context).pop(true);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          widget.productToEdit != null
-              ? 'Item updated successfully!'
-              : 'Item added successfully! ✅',
-        ),
-        backgroundColor: Colors.teal.shade800,
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
   }
 
   @override
@@ -480,10 +497,21 @@ class _AddEditProductDialogState extends State<AddEditProductDialog> {
                         borderRadius: BorderRadius.circular(10),
                       ),
                     ),
-                    onPressed: _saveProduct,
-                    icon: Icon(isEditing ? Icons.check : Icons.save),
+                    onPressed: _isSaving ? null : _saveProduct,
+                    icon: _isSaving
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : Icon(isEditing ? Icons.check : Icons.save),
                     label: Text(
-                      isEditing ? 'Save Changes' : 'Add Item',
+                      _isSaving
+                          ? 'Saving...'
+                          : (isEditing ? 'Save Changes' : 'Add Item'),
                       style: const TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.bold,

@@ -343,23 +343,23 @@ class _BackupRestoreDialogState extends State<BackupRestoreDialog> with WidgetsB
                   margin: const EdgeInsets.only(bottom: 12),
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: Colors.amber.shade50,
+                    color: Colors.teal.shade50,
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: Colors.amber.shade300, width: 1.2),
+                    border: Border.all(color: Colors.teal.shade300, width: 1.2),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
                         children: [
-                          Icon(Icons.warning_amber_rounded, color: Colors.amber.shade900, size: 20),
+                          Icon(Icons.warning_amber_rounded, color: Colors.teal.shade900, size: 20),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
                               'Phone Storage Access Needed',
                               style: TextStyle(
                                 fontWeight: FontWeight.w800,
-                                color: Colors.amber.shade900,
+                                color: Colors.teal.shade900,
                                 fontSize: 13,
                               ),
                             ),
@@ -376,7 +376,7 @@ class _BackupRestoreDialogState extends State<BackupRestoreDialog> with WidgetsB
                         width: double.infinity,
                         child: FilledButton.tonalIcon(
                           style: FilledButton.styleFrom(
-                            backgroundColor: Colors.amber.shade200,
+                            backgroundColor: Colors.teal.shade200,
                             foregroundColor: Colors.brown.shade900,
                             padding: const EdgeInsets.symmetric(vertical: 8),
                           ),

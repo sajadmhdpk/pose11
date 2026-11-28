@@ -3,20 +3,14 @@ import 'package:flutter/material.dart';
 import 'package:pose1/models/invoice.dart';
 
 import '../services/billing_manager.dart';
+import '../utils/date_time_formatter.dart';
 import '../widgets/bill_receipt_dialog.dart';
 import 'all_history_screen.dart';
 
 class InvoicesScreen extends StatelessWidget {
   const InvoicesScreen({super.key});
 
-  String _formatDateTime(DateTime dt) {
-    final day = dt.day.toString().padLeft(2, '0');
-    final month = dt.month.toString().padLeft(2, '0');
-    final year = dt.year;
-    final hour = dt.hour.toString().padLeft(2, '0');
-    final minute = dt.minute.toString().padLeft(2, '0');
-    return '$day-$month-$year $hour:$minute';
-  }
+  String _formatDateTime(DateTime dt) => formatDateTime12h(dt);
 
   @override
   Widget build(BuildContext context) {

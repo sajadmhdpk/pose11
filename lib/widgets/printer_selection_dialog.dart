@@ -203,16 +203,16 @@ class _PrinterSelectionDialogState extends State<PrinterSelectionDialog> {
                 Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
-                    color: Colors.amber.shade50,
+                    color: Colors.teal.shade50,
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: Colors.amber.shade300),
+                    border: Border.all(color: Colors.teal.shade300),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Row(
                         children: [
-                          Icon(Icons.bluetooth_disabled_rounded, color: Colors.amber.shade900),
+                          Icon(Icons.bluetooth_disabled_rounded, color: Colors.teal.shade900),
                           const SizedBox(width: 12),
                           Expanded(
                             child: Text(
@@ -220,7 +220,7 @@ class _PrinterSelectionDialogState extends State<PrinterSelectionDialog> {
                               style: TextStyle(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w700,
-                                color: Colors.amber.shade900,
+                                color: Colors.teal.shade900,
                               ),
                             ),
                           ),
@@ -233,8 +233,8 @@ class _PrinterSelectionDialogState extends State<PrinterSelectionDialog> {
                             child: OutlinedButton.icon(
                               style: OutlinedButton.styleFrom(
                                 visualDensity: VisualDensity.compact,
-                                foregroundColor: Colors.amber.shade900,
-                                side: BorderSide(color: Colors.amber.shade800),
+                                foregroundColor: Colors.teal.shade900,
+                                side: BorderSide(color: Colors.teal.shade800),
                               ),
                               icon: const Icon(Icons.refresh_rounded, size: 16),
                               label: const Text('Retry', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),

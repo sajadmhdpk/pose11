@@ -4,7 +4,9 @@ import '../models/draft_bill.dart';
 import '../models/invoice.dart';
 import '../models/product.dart';
 import '../services/billing_manager.dart';
+import '../utils/date_time_formatter.dart';
 import '../widgets/bill_receipt_dialog.dart';
+import 'delivery_history_screen.dart';
 
 class DraftScreen extends StatefulWidget {
   final VoidCallback? onOpenBilling;
@@ -51,7 +53,7 @@ class _DraftScreenState extends State<DraftScreen>
     } else {
       final day = dt.day.toString().padLeft(2, '0');
       final month = dt.month.toString().padLeft(2, '0');
-      return '$day/$month ${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+      return '$day/$month ${formatTime12h(dt)}';
     }
   }
 
@@ -1560,27 +1562,6 @@ class _DraftScreenState extends State<DraftScreen>
                             const Icon(Icons.delivery_dining_rounded, size: 21),
                             const SizedBox(width: 6),
                             const Text('Delivery Orders'),
-                            if (orders.isNotEmpty) ...[
-                              const SizedBox(width: 6),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6.5,
-                                  vertical: 1.5,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFFFEDD5),
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Text(
-                                  '${orders.length}',
-                                  style: const TextStyle(
-                                    color: Color(0xFFC2410C),
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w900,
-                                  ),
-                                ),
-                              ),
-                            ],
                           ],
                         ),
                       ),
@@ -1665,6 +1646,48 @@ class _DraftScreenState extends State<DraftScreen>
                     if (isDeliveryTab && orders.isNotEmpty) ...[
                       const SizedBox(width: 8),
                       _buildActiveOrdersBadge(orders),
+                    ],
+                    if (isDeliveryTab) ...[
+                      const SizedBox(width: 8),
+                      InkWell(
+                        onTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const DeliveryHistoryScreen(),
+                            ),
+                          );
+                        },
+                        borderRadius: BorderRadius.circular(20),
+                        child: Container(
+                          height: 40,
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFF7ED),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(color: const Color(0xFFFED7AA)),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.history_rounded,
+                                size: 17,
+                                color: Color(0xFFEA580C),
+                              ),
+                              SizedBox(width: 5),
+                              Text(
+                                'History',
+                                style: TextStyle(
+                                  color: Color(0xFFEA580C),
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 12.5,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                     ],
                   ],
                 ),
@@ -1830,8 +1853,7 @@ class _DraftScreenState extends State<DraftScreen>
   // --- Real Delivery Ticket Card ---
   Widget _buildDeliveryOrderCard(DraftBill order) {
     final timeElapsed = _formatElapsed(order.dateTime);
-    final timeStr =
-        '${order.dateTime.hour.toString().padLeft(2, '0')}:${order.dateTime.minute.toString().padLeft(2, '0')}';
+    final timeStr = formatTime12h(order.dateTime);
 
     return Container(
       decoration: BoxDecoration(
@@ -1919,27 +1941,34 @@ class _DraftScreenState extends State<DraftScreen>
                         ),
                       ],
                     ),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          '$timeElapsed ($timeStr)',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.grey.shade600,
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              '$timeElapsed ($timeStr)',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.grey.shade600,
+                              ),
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 6),
-                        IconButton(
-                          icon: const Icon(Icons.close_rounded,
-                              size: 18, color: Colors.redAccent),
-                          tooltip: 'Cancel Order',
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(),
-                          onPressed: () => _deleteDraft(order),
-                        ),
-                      ],
+                          const SizedBox(width: 4),
+                          IconButton(
+                            icon: const Icon(Icons.close_rounded,
+                                size: 18, color: Colors.redAccent),
+                            tooltip: 'Cancel Order',
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(),
+                            onPressed: () => _deleteDraft(order),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
@@ -2666,8 +2695,7 @@ class _DraftScreenState extends State<DraftScreen>
 
   // --- Standard Draft Card ---
   Widget _buildDraftCard(DraftBill draft) {
-    final timeStr =
-        '${draft.dateTime.hour.toString().padLeft(2, '0')}:${draft.dateTime.minute.toString().padLeft(2, '0')}';
+    final timeStr = formatTime12h(draft.dateTime);
     final dateStr =
         '${draft.dateTime.day.toString().padLeft(2, '0')}/${draft.dateTime.month.toString().padLeft(2, '0')}/${draft.dateTime.year}';
 

@@ -1,12 +1,13 @@
 import 'widgets/server_status_dialog.dart';
 import 'services/local_order_server.dart';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'screens/billing_screen.dart';
 import 'screens/draft_screen.dart';
+import 'screens/login_screen.dart';
 import 'screens/products_screen.dart';
 import 'screens/invoices_screen.dart';
 import 'services/billing_manager.dart';
-import 'widgets/backup_restore_dialog.dart';
 
 class PageOne extends StatefulWidget {
   const PageOne({super.key});
@@ -25,6 +26,38 @@ class _PageOneState extends State<PageOne> {
     const ProductsScreen(),
     const InvoicesScreen(),
   ];
+
+  Future<void> _confirmLogout() async {
+    final shouldLogout = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Logout'),
+        content: const Text('Are you sure you want to logout?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Logout'),
+          ),
+        ],
+      ),
+    );
+
+    if (shouldLogout != true || !mounted) return;
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(LoginScreen.prefKeyLoggedIn, false);
+
+    if (!mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const LoginScreen()),
+      (route) => false,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -164,18 +197,13 @@ class _PageOneState extends State<PageOne> {
                     shape: BoxShape.circle,
                   ),
                   child: const Icon(
-                    Icons.cloud_sync_rounded,
-                    color: Colors.white,
+                    Icons.logout_rounded,
+                    color: Colors.red,
                     size: 20,
                   ),
                 ),
-                tooltip: 'Phone Backup & Restore',
-                onPressed: () {
-                  showDialog(
-                    context: context,
-                    builder: (ctx) => const BackupRestoreDialog(),
-                  );
-                },
+                tooltip: 'Logout',
+                onPressed: _confirmLogout,
               ),
               const SizedBox(width: 6),
             ],

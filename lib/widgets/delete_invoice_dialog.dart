@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/invoice.dart';
 import '../services/billing_manager.dart';
+import '../utils/date_time_formatter.dart';
 
 class DeleteInvoiceDialog extends StatefulWidget {
   final Invoice invoice;
@@ -23,14 +24,7 @@ class DeleteInvoiceDialog extends StatefulWidget {
 class _DeleteInvoiceDialogState extends State<DeleteInvoiceDialog> {
   bool _isDeleting = false;
 
-  String _formatDateTime(DateTime dt) {
-    final day = dt.day.toString().padLeft(2, '0');
-    final month = dt.month.toString().padLeft(2, '0');
-    final year = dt.year;
-    final hour = dt.hour.toString().padLeft(2, '0');
-    final minute = dt.minute.toString().padLeft(2, '0');
-    return '$day-$month-$year $hour:$minute';
-  }
+  String _formatDateTime(DateTime dt) => formatDateTime12h(dt);
 
   Future<void> _handleDelete() async {
     setState(() => _isDeleting = true);
@@ -243,14 +237,14 @@ class _DeleteInvoiceDialogState extends State<DeleteInvoiceDialog> {
             Container(
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: Colors.amber.shade50,
+                color: Colors.teal.shade50,
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: Colors.amber.shade200),
+                border: Border.all(color: Colors.teal.shade200),
               ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(Icons.info_outline, size: 16, color: Colors.amber.shade900),
+                  Icon(Icons.info_outline, size: 16, color: Colors.teal.shade900),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Column(
@@ -261,7 +255,7 @@ class _DeleteInvoiceDialogState extends State<DeleteInvoiceDialog> {
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.bold,
-                            color: Colors.amber.shade900,
+                            color: Colors.teal.shade900,
                           ),
                         ),
                         const SizedBox(height: 2),
@@ -272,7 +266,7 @@ class _DeleteInvoiceDialogState extends State<DeleteInvoiceDialog> {
                           '• Product quantities will be restored to inventory',
                           style: TextStyle(
                             fontSize: 11.5,
-                            color: Colors.amber.shade900,
+                            color: Colors.teal.shade900,
                             height: 1.35,
                           ),
                         ),

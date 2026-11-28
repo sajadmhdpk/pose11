@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -45,6 +47,23 @@ class BillingManager extends ChangeNotifier {
   double get discount => _discount;
 
   Future<void>? _initFuture;
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _productsSubscription;
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _invoicesSubscription;
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>?
+      _deletedInvoicesSubscription;
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _draftsSubscription;
+
+  CollectionReference<Map<String, dynamic>> get _productsCollection =>
+      FirebaseFirestore.instance.collection('products');
+
+  CollectionReference<Map<String, dynamic>> get _invoicesCollection =>
+      FirebaseFirestore.instance.collection('invoices');
+
+  CollectionReference<Map<String, dynamic>> get _deletedInvoicesCollection =>
+      FirebaseFirestore.instance.collection('deleted_invoices');
+
+  CollectionReference<Map<String, dynamic>> get _draftsCollection =>
+      FirebaseFirestore.instance.collection('delivery_orders');
 
   /// Load all stored products, invoices, and drafts from phone storage
   Future<void> init() {
@@ -56,102 +75,7 @@ class BillingManager extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
 
-      // Load products: check SharedPreferences first, fallback to internal disk file
-      String? productsJson = prefs.getString(_productsKey);
-      if (productsJson == null || productsJson.isEmpty) {
-        productsJson = await _readInternalFile('pos_products.json');
-      }
-
-      if (productsJson != null && productsJson.isNotEmpty) {
-        final List<dynamic> decoded = jsonDecode(productsJson);
-        _products.clear();
-        bool anyImageHealed = false;
-        for (final m in decoded) {
-          final pMap = Map<String, dynamic>.from(m as Map);
-          final productId = pMap['id']?.toString() ?? '';
-          final currentPath = pMap['imagePath']?.toString();
-
-          // Auto-heal broken image paths if cache was cleared
-          if (currentPath != null && !File(currentPath).existsSync()) {
-            final healedPath = await BackupService.resolveOrRestoreImage(
-              productId: productId,
-              originalPath: currentPath,
-            );
-            if (healedPath != null) {
-              pMap['imagePath'] = healedPath;
-              anyImageHealed = true;
-            }
-          }
-          _products.add(Product.fromMap(pMap));
-        }
-        if (anyImageHealed) {
-          final finalProdJson = jsonEncode(
-            _products.map((p) => p.toMap()).toList(),
-          );
-          await prefs.setString(_productsKey, finalProdJson);
-          await _writeInternalFile('pos_products.json', finalProdJson);
-        }
-      }
-
-      // Load invoices: check SharedPreferences first, fallback to internal disk file
-      String? invoicesJson = prefs.getString(_invoicesKey);
-      if (invoicesJson == null || invoicesJson.isEmpty) {
-        invoicesJson = await _readInternalFile('pos_invoices.json');
-      }
-      if (invoicesJson != null && invoicesJson.isNotEmpty) {
-        final List<dynamic> decoded = jsonDecode(invoicesJson);
-        _invoices.clear();
-        _invoices.addAll(
-          decoded.map(
-            (m) => Invoice.fromMap(Map<String, dynamic>.from(m as Map)),
-          ),
-        );
-        final finalInvJson = jsonEncode(
-          _invoices.map((inv) => inv.toMap()).toList(),
-        );
-        await prefs.setString(_invoicesKey, finalInvJson);
-        await _writeInternalFile('pos_invoices.json', finalInvJson);
-      }
-
-      // Load deleted invoices: check SharedPreferences first, fallback to internal disk file
-      String? deletedJson = prefs.getString(_deletedInvoicesKey);
-      if (deletedJson == null || deletedJson.isEmpty) {
-        deletedJson = await _readInternalFile('pos_deleted_invoices.json');
-      }
-      if (deletedJson != null && deletedJson.isNotEmpty) {
-        final List<dynamic> decoded = jsonDecode(deletedJson);
-        _deletedInvoices.clear();
-        _deletedInvoices.addAll(
-          decoded.map(
-            (m) => Invoice.fromMap(Map<String, dynamic>.from(m as Map)),
-          ),
-        );
-        final finalDelJson = jsonEncode(
-          _deletedInvoices.map((inv) => inv.toMap()).toList(),
-        );
-        await prefs.setString(_deletedInvoicesKey, finalDelJson);
-        await _writeInternalFile('pos_deleted_invoices.json', finalDelJson);
-      }
-
-      // Load drafts: check SharedPreferences first, fallback to internal disk file
-      String? draftsJson = prefs.getString(_draftsKey);
-      if (draftsJson == null || draftsJson.isEmpty) {
-        draftsJson = await _readInternalFile('pos_drafts.json');
-      }
-      if (draftsJson != null && draftsJson.isNotEmpty) {
-        final List<dynamic> decoded = jsonDecode(draftsJson);
-        _drafts.clear();
-        _drafts.addAll(
-          decoded.map(
-            (m) => DraftBill.fromMap(Map<String, dynamic>.from(m as Map)),
-          ),
-        );
-        final finalDraftJson = jsonEncode(
-          _drafts.map((d) => d.toMap()).toList(),
-        );
-        await prefs.setString(_draftsKey, finalDraftJson);
-        await _writeInternalFile('pos_drafts.json', finalDraftJson);
-      }
+      // Products, invoices, deleted invoices, and delivery orders are loaded solely from Firebase Firestore.
 
       // Load cart: check SharedPreferences first, fallback to internal disk file
       String? cartJson = prefs.getString(_cartKey);
@@ -197,27 +121,224 @@ class BillingManager extends ChangeNotifier {
         }
       }
 
-      // If app was uninstalled and freshly reinstalled, check if phone storage has existing backup
-      if (_products.isEmpty) {
-        final existingBackup = await BackupService.findExistingBackup();
-        if (existingBackup != null) {
-          final backupProducts = existingBackup['products'] as List?;
-          if (backupProducts != null && backupProducts.isNotEmpty) {
-            debugPrint(
-              'Found previous phone backup! Auto-restoring ${backupProducts.length} products...',
-            );
-            await restoreBackupData(
-              jsonEncode(existingBackup),
-              triggerAutoSave: false,
-            );
-          }
-        }
-      }
-
       _isLoaded = true;
       notifyListeners();
+      _startFirestoreProductsSync();
+      _startFirestoreHistorySync();
+      _startFirestoreDraftsSync();
     } catch (e) {
       debugPrint('Error loading data from phone storage: $e');
+    }
+  }
+
+  /// Listen to Firestore `products` collection for real-time sync across devices
+  void _startFirestoreProductsSync() {
+    try {
+      _productsSubscription?.cancel();
+      _productsSubscription = _productsCollection.snapshots().listen(
+        (snapshot) async {
+          final localImageById = <String, String?>{
+            for (final p in _products) p.id: p.imagePath,
+          };
+
+          final synced = <Product>[];
+          for (final doc in snapshot.docs) {
+            final data = Map<String, dynamic>.from(doc.data());
+            final id = data['id']?.toString() ?? doc.id;
+            data['id'] = id;
+
+            final remotePath = data['imagePath']?.toString();
+            final localPath = localImageById[id];
+            final base64Data = data['imageBase64']?.toString();
+
+            if (localPath != null && File(localPath).existsSync()) {
+              data['imagePath'] = localPath;
+            } else if (remotePath == null || !File(remotePath).existsSync()) {
+              final restored = await BackupService.resolveOrRestoreImage(
+                productId: id,
+                originalPath: remotePath,
+                base64Data: base64Data,
+              );
+              if (restored != null) {
+                data['imagePath'] = restored;
+              }
+            }
+
+            synced.add(Product.fromMap(data));
+          }
+
+          _products
+            ..clear()
+            ..addAll(synced);
+          notifyListeners();
+        },
+        onError: (e) {
+          debugPrint('Firestore products sync error: $e');
+        },
+      );
+    } catch (e) {
+      debugPrint('Could not start Firestore products sync: $e');
+    }
+  }
+
+  Future<void> _saveProductToFirestore(Product product) async {
+    try {
+      final data = product.toMap();
+      if (product.imagePath != null && File(product.imagePath!).existsSync()) {
+        final b64 = await BackupService.imageFileToBase64(product.imagePath);
+        // Keep well below Firestore's 1 MiB document size limit
+        if (b64 != null && b64.length < 900000) {
+          data['imageBase64'] = b64;
+        }
+      }
+      await _productsCollection.doc(product.id).set(data);
+    } catch (e) {
+      debugPrint('Error saving product to Firestore: $e');
+    }
+  }
+
+  Future<void> _deleteProductFromFirestore(String id) async {
+    try {
+      await _productsCollection.doc(id).delete();
+    } catch (e) {
+      debugPrint('Error deleting product from Firestore: $e');
+    }
+  }
+
+  /// Listen to Firestore `invoices` & `deleted_invoices` collections for history sync
+  void _startFirestoreHistorySync() {
+    try {
+      _invoicesSubscription?.cancel();
+      _invoicesSubscription = _invoicesCollection.snapshots().listen(
+        (snapshot) {
+          final synced = snapshot.docs.map((doc) {
+            final data = Map<String, dynamic>.from(doc.data());
+            data['id'] ??= doc.id;
+            return Invoice.fromMap(data);
+          }).toList()
+            ..sort((a, b) => a.dateTime.compareTo(b.dateTime));
+
+          _invoices
+            ..clear()
+            ..addAll(synced);
+
+          int maxNum = 1000;
+          for (final inv in _invoices) {
+            if (inv.id.startsWith('INV-')) {
+              final numPart = int.tryParse(inv.id.replaceFirst('INV-', ''));
+              if (numPart != null && numPart > maxNum) {
+                maxNum = numPart;
+              }
+            }
+          }
+          if (maxNum + 1 > _invoiceCounter) {
+            _invoiceCounter = maxNum + 1;
+          }
+
+          notifyListeners();
+        },
+        onError: (e) {
+          debugPrint('Firestore invoices sync error: $e');
+        },
+      );
+
+      _deletedInvoicesSubscription?.cancel();
+      _deletedInvoicesSubscription =
+          _deletedInvoicesCollection.snapshots().listen(
+        (snapshot) {
+          final synced = snapshot.docs.map((doc) {
+            final data = Map<String, dynamic>.from(doc.data());
+            data['id'] ??= doc.id;
+            return Invoice.fromMap(data);
+          }).toList()
+            ..sort((a, b) => b.dateTime.compareTo(a.dateTime));
+
+          _deletedInvoices
+            ..clear()
+            ..addAll(synced);
+          notifyListeners();
+        },
+        onError: (e) {
+          debugPrint('Firestore deleted invoices sync error: $e');
+        },
+      );
+    } catch (e) {
+      debugPrint('Could not start Firestore history sync: $e');
+    }
+  }
+
+  Future<void> _saveInvoiceToFirestore(Invoice invoice) async {
+    try {
+      await _invoicesCollection.doc(invoice.id).set(invoice.toMap());
+    } catch (e) {
+      debugPrint('Error saving invoice to Firestore: $e');
+    }
+  }
+
+  Future<void> _deleteInvoiceFromFirestore(String id) async {
+    try {
+      await _invoicesCollection.doc(id).delete();
+    } catch (e) {
+      debugPrint('Error deleting invoice from Firestore: $e');
+    }
+  }
+
+  Future<void> _saveDeletedInvoiceToFirestore(Invoice invoice) async {
+    try {
+      await _deletedInvoicesCollection.doc(invoice.id).set(invoice.toMap());
+    } catch (e) {
+      debugPrint('Error saving deleted invoice to Firestore: $e');
+    }
+  }
+
+  Future<void> _deleteDeletedInvoiceFromFirestore(String id) async {
+    try {
+      await _deletedInvoicesCollection.doc(id).delete();
+    } catch (e) {
+      debugPrint('Error deleting from deleted_invoices in Firestore: $e');
+    }
+  }
+
+  /// Listen to Firestore `delivery_orders` collection for real-time delivery order sync
+  void _startFirestoreDraftsSync() {
+    try {
+      _draftsSubscription?.cancel();
+      _draftsSubscription = _draftsCollection.snapshots().listen(
+        (snapshot) {
+          final synced = snapshot.docs.map((doc) {
+            final data = Map<String, dynamic>.from(doc.data());
+            data['id'] ??= doc.id;
+            return DraftBill.fromMap(data);
+          }).toList()
+            ..sort((a, b) => b.dateTime.compareTo(a.dateTime));
+
+          _drafts
+            ..clear()
+            ..addAll(synced);
+          notifyListeners();
+        },
+        onError: (e) {
+          debugPrint('Firestore delivery_orders sync error: $e');
+        },
+      );
+    } catch (e) {
+      debugPrint('Could not start Firestore delivery_orders sync: $e');
+    }
+  }
+
+  Future<void> _saveDraftToFirestore(DraftBill draft) async {
+    try {
+      await _draftsCollection.doc(draft.id).set(draft.toMap());
+    } catch (e) {
+      debugPrint('Error saving delivery order to Firestore: $e');
+    }
+  }
+
+  Future<void> _deleteDraftFromFirestore(String id) async {
+    try {
+      await _draftsCollection.doc(id).delete();
+    } catch (e) {
+      debugPrint('Error deleting delivery order from Firestore: $e');
     }
   }
 
@@ -324,64 +445,19 @@ class BillingManager extends ChangeNotifier {
   }
 
   Future<void> _saveProducts() async {
-    try {
-      final jsonStr = jsonEncode(_products.map((p) => p.toMap()).toList());
-
-      // 1. Write internal file directly with flush: true (survives instant process kills)
-      await _writeInternalFile('pos_products.json', jsonStr);
-
-      // 2. Also write to SharedPreferences
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_productsKey, jsonStr);
-
-      // 3. Trigger auto backup
-      _triggerAutoBackup();
-    } catch (e) {
-      debugPrint('Error saving products: $e');
-    }
+    // Products are persisted in Firebase Firestore only (no local memory storage).
   }
 
   Future<void> _saveInvoices() async {
-    try {
-      final jsonStr = jsonEncode(_invoices.map((inv) => inv.toMap()).toList());
-      await _writeInternalFile('pos_invoices.json', jsonStr);
-      await _writeInternalFile('pos_counter.json', _invoiceCounter.toString());
-
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_invoicesKey, jsonStr);
-      await prefs.setInt(_invoiceCounterKey, _invoiceCounter);
-      _triggerAutoBackup();
-    } catch (e) {
-      debugPrint('Error saving invoices: $e');
-    }
+    // Invoices are persisted in Firebase Firestore only (no local memory storage).
   }
 
   Future<void> _saveDeletedInvoices() async {
-    try {
-      final jsonStr = jsonEncode(
-        _deletedInvoices.map((inv) => inv.toMap()).toList(),
-      );
-      await _writeInternalFile('pos_deleted_invoices.json', jsonStr);
-
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_deletedInvoicesKey, jsonStr);
-      _triggerAutoBackup();
-    } catch (e) {
-      debugPrint('Error saving deleted invoices: $e');
-    }
+    // Deleted invoices are persisted in Firebase Firestore only (no local memory storage).
   }
 
   Future<void> _saveDrafts() async {
-    try {
-      final jsonStr = jsonEncode(_drafts.map((d) => d.toMap()).toList());
-      await _writeInternalFile('pos_drafts.json', jsonStr);
-
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_draftsKey, jsonStr);
-      _triggerAutoBackup();
-    } catch (e) {
-      debugPrint('Error saving drafts: $e');
-    }
+    // Delivery orders are persisted in Firebase Firestore only (no local memory storage).
   }
 
   Future<void> _saveCart() async {
@@ -570,6 +646,7 @@ class BillingManager extends ChangeNotifier {
     );
     _drafts.insert(0, draft);
     _saveDrafts();
+    _saveDraftToFirestore(draft);
     if (clearCartAfter) {
       clearCart();
     }
@@ -583,6 +660,7 @@ class BillingManager extends ChangeNotifier {
     _discount = draft.discount;
     _drafts.removeWhere((d) => d.id == draft.id);
     _saveDrafts();
+    _deleteDraftFromFirestore(draft.id);
     _saveCart();
     notifyListeners();
   }
@@ -590,12 +668,14 @@ class BillingManager extends ChangeNotifier {
   Future<void> addExternalDraft(DraftBill draft) async {
     _drafts.insert(0, draft);
     await _saveDrafts();
+    await _saveDraftToFirestore(draft);
     notifyListeners();
   }
 
   void deleteDraft(String id) {
     _drafts.removeWhere((d) => d.id == id);
     _saveDrafts();
+    _deleteDraftFromFirestore(id);
     notifyListeners();
   }
 
@@ -605,6 +685,7 @@ class BillingManager extends ChangeNotifier {
     if (idx == -1) return;
     _drafts[idx] = _drafts[idx].copyWith(deliveryStatus: status);
     _saveDrafts();
+    _saveDraftToFirestore(_drafts[idx]);
     notifyListeners();
   }
 
@@ -614,6 +695,7 @@ class BillingManager extends ChangeNotifier {
     if (idx != -1) {
       _drafts[idx] = updatedDraft;
       _saveDrafts();
+      _saveDraftToFirestore(updatedDraft);
       notifyListeners();
     }
   }
@@ -659,11 +741,14 @@ class BillingManager extends ChangeNotifier {
 
   /// Clear all products and reset cart
   Future<void> clearAllProducts() async {
+    final idsToDelete = _products.map((p) => p.id).toList();
     _products.clear();
     _cart.clear();
     notifyListeners();
-    await _saveProducts();
     await _saveCart();
+    for (final id in idsToDelete) {
+      await _deleteProductFromFirestore(id);
+    }
   }
 
   // --- Product Management ---
@@ -671,7 +756,7 @@ class BillingManager extends ChangeNotifier {
   Future<void> addProduct(Product product) async {
     _products.add(product);
     notifyListeners();
-    await _saveProducts();
+    await _saveProductToFirestore(product);
   }
 
   Future<void> updateProduct(Product product) async {
@@ -679,7 +764,7 @@ class BillingManager extends ChangeNotifier {
     if (index != -1) {
       _products[index] = product;
       notifyListeners();
-      await _saveProducts();
+      await _saveProductToFirestore(product);
     }
   }
 
@@ -687,8 +772,8 @@ class BillingManager extends ChangeNotifier {
     _products.removeWhere((p) => p.id == id);
     _cart.removeWhere((item) => item.product.id == id);
     notifyListeners();
-    await _saveProducts();
     await _saveCart();
+    await _deleteProductFromFirestore(id);
   }
 
   List<Product> searchProducts(String query) {
@@ -828,6 +913,7 @@ class BillingManager extends ChangeNotifier {
 
     _invoices.add(invoice);
     _saveInvoices();
+    _saveInvoiceToFirestore(invoice);
     _saveProducts();
     clearCart();
     return invoice;
@@ -882,6 +968,7 @@ class BillingManager extends ChangeNotifier {
 
     _invoices.add(invoice);
     _saveInvoices();
+    _saveInvoiceToFirestore(invoice);
     _saveProducts();
     notifyListeners();
     return invoice;
@@ -936,6 +1023,8 @@ class BillingManager extends ChangeNotifier {
     notifyListeners();
     await _saveInvoices();
     await _saveDeletedInvoices();
+    await _deleteInvoiceFromFirestore(invoice.id);
+    await _saveDeletedInvoiceToFirestore(invoice);
   }
 
   /// Restores a previously deleted invoice back to active invoices.
@@ -973,6 +1062,8 @@ class BillingManager extends ChangeNotifier {
     notifyListeners();
     await _saveInvoices();
     await _saveDeletedInvoices();
+    await _deleteDeletedInvoiceFromFirestore(invoice.id);
+    await _saveInvoiceToFirestore(invoice);
   }
 
   /// Permanently removes an invoice from Deleted History.
@@ -980,13 +1071,18 @@ class BillingManager extends ChangeNotifier {
     _deletedInvoices.removeWhere((inv) => inv.id == id);
     notifyListeners();
     await _saveDeletedInvoices();
+    await _deleteDeletedInvoiceFromFirestore(id);
   }
 
   /// Clears all invoices from Deleted History.
   Future<void> clearAllDeletedInvoices() async {
+    final idsToDelete = _deletedInvoices.map((inv) => inv.id).toList();
     _deletedInvoices.clear();
     notifyListeners();
     await _saveDeletedInvoices();
+    for (final id in idsToDelete) {
+      await _deleteDeletedInvoiceFromFirestore(id);
+    }
   }
 
   double get todaySales {
